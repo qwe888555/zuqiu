@@ -64,6 +64,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '本校球队', roles: ['UNIVERSITY'] },
       },
       {
+        path: 'school/transfers',
+        name: 'school-transfers',
+        component: () => import('../views/school/TransferRequestsView.vue'),
+        meta: { title: '转入申请', roles: ['UNIVERSITY', 'ADMIN'] },
+      },
+      {
         path: 'forbidden',
         name: 'forbidden',
         component: () => import('../views/console/ForbiddenView.vue'),
@@ -160,7 +166,7 @@ const routes: RouteRecordRaw[] = [
         path: 'materials',
         name: 'my-materials',
         component: () => import('../views/people/MaterialsView.vue'),
-        meta: { title: '履历材料', roles: ['ATHLETE', 'COACH'] },
+        meta: { title: '证明材料', roles: ['ATHLETE', 'COACH'] },
       },
       {
         path: 'affiliations',

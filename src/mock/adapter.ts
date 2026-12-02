@@ -868,6 +868,11 @@ on('DELETE', '/base-data/regions/:id', ({ params }) => {
 
 // --- 学校 School ---
 
+/** 学校 → 组织节点：转学申请提交的是组织 ID，学校列表对外需带 orgId。 */
+function orgIdOfSchool(name: string): string | undefined {
+  return organizations.find((o) => o.orgType === 'SCHOOL' && o.name === name)?.id
+}
+
 on('GET', '/base-data/schools', ({ query }) => {
   let items = [...schools]
   if (query.regionId) items = items.filter((s) => s.regionId === str(query.regionId))
@@ -875,7 +880,7 @@ on('GET', '/base-data/schools', ({ query }) => {
   if (query.keyword) items = items.filter((s) => contains(s.name, str(query.keyword)) || contains(s.code || '', str(query.keyword)))
   if (query.isActive !== undefined) items = items.filter((s) => s.isActive === Boolean(query.isActive))
   items.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
-  return pageOf(items.map(withRegionName), query)
+  return pageOf(items.map((s) => ({ ...withRegionName(s), orgId: orgIdOfSchool(s.name) })), query)
 })
 
 on('POST', '/base-data/schools', ({ body }) => {
@@ -935,6 +940,137 @@ on('DELETE', '/base-data/schools/:id', ({ params }) => {
   item.isActive = false
   item.updatedAt = now()
   return { success: true, id: item.id }
+})
+
+// --- 转学 / 升学申请（跨校迁移档案与账号，Mock 仅演示流程） ---
+
+const transferRequests: Array<{
+  id: string
+  personId: string
+  personName?: string
+  personKinds?: string[]
+  maskedIdNumber?: string
+  fromSchoolOrgId?: string
+  fromSchoolName?: string
+  toSchoolOrgId: string
+  toSchoolName?: string
+  reason: string
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELED'
+  reviewRemark?: string
+  createdAt?: string
+  reviewedAt?: string
+  version: number
+}> = []
+
+function findTransfer(id: string) {
+  const item = transferRequests.find((t) => t.id === id)
+  if (!item) throw new MockHttpError(404, 'NOT_FOUND', '转学申请不存在')
+  return item
+}
+
+on('GET', '/people/transfer-requests', ({ config, query }) => {
+  const account = requireAccount(config)
+  const scope = str(query.scope) || 'mine'
+  let items =
+    scope === 'incoming'
+      ? transferRequests.filter((t) => t.toSchoolOrgId === account.orgId)
+      : transferRequests.filter((t) => t.personId === account.personId)
+  if (query.status) items = items.filter((t) => t.status === str(query.status))
+  if (query.keyword) items = items.filter((t) => contains(t.personName || '', str(query.keyword)))
+  items.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+  return pageOf(items, query)
+})
+
+on('POST', '/people/transfer-requests', ({ config, body }) => {
+  const account = requireAccount(config)
+  const person = persons.find((p) => p.id === account.personId)
+  if (!person) throw new MockHttpError(400, 'INVALID_ARGUMENT', '账号未绑定人员档案')
+  const target = organizations.find(
+    (o) => o.id === str(body.targetSchoolOrgId) && o.orgType === 'SCHOOL',
+  )
+  if (!target) throw new MockHttpError(400, 'INVALID_ARGUMENT', '目标学校不存在或已停用')
+  if (target.id === person.schoolOrgId) {
+    throw new MockHttpError(400, 'INVALID_ARGUMENT', '目标学校不能与当前学校相同')
+  }
+  if (transferRequests.some((t) => t.personId === person.id && t.status === 'PENDING')) {
+    throw new MockHttpError(409, 'STATE_CONFLICT', '已有待确认的转学申请')
+  }
+  const item = {
+    id: nextId('transfer'),
+    personId: person.id,
+    personName: person.realName,
+    personKinds: person.kinds,
+    maskedIdNumber: person.maskedIdNumber,
+    fromSchoolOrgId: person.schoolOrgId,
+    fromSchoolName: person.schoolName,
+    toSchoolOrgId: target.id,
+    toSchoolName: target.name,
+    reason: str(body.reason),
+    status: 'PENDING' as const,
+    createdAt: now(),
+    version: 1,
+  }
+  transferRequests.unshift(item)
+  return item
+})
+
+on('POST', '/people/transfer-requests/:id/cancel', ({ config, params }) => {
+  const account = requireAccount(config)
+  const item = findTransfer(params.id)
+  if (item.personId !== account.personId) {
+    throw new MockHttpError(403, 'FORBIDDEN', '只能撤回本人的申请')
+  }
+  if (item.status !== 'PENDING') throw new MockHttpError(409, 'STATE_CONFLICT', '当前状态不可撤回')
+  item.status = 'CANCELED'
+  item.reviewedAt = now()
+  item.version += 1
+  return item
+})
+
+function requireTransferReviewer(account: Account, targetOrgId: string) {
+  if (account.roles.includes('ADMIN')) return
+  if (account.roles.includes('UNIVERSITY') && account.orgId === targetOrgId) return
+  throw new MockHttpError(403, 'FORBIDDEN', '仅目标学校可处理该转学申请')
+}
+
+on('POST', '/people/transfer-requests/:id/approve', ({ config, params, body }) => {
+  const account = requireAccount(config)
+  const item = findTransfer(params.id)
+  requireTransferReviewer(account, item.toSchoolOrgId)
+  if (item.status !== 'PENDING') throw new MockHttpError(409, 'STATE_CONFLICT', '该申请已处理')
+  const person = persons.find((p) => p.id === item.personId)
+  if (!person) throw new MockHttpError(404, 'NOT_FOUND', '人员档案不存在')
+  // 迁移档案归属并重新审核；绑定账号随人员一起迁入，原球队关系清空。
+  person.schoolOrgId = item.toSchoolOrgId
+  person.schoolName = item.toSchoolName || person.schoolName
+  person.reviewStatus = 'PENDING'
+  person.version += 1
+  for (const acc of accounts) {
+    if (acc.personId === person.id) {
+      acc.orgId = item.toSchoolOrgId
+      acc.teamIds = []
+      acc.version += 1
+    }
+  }
+  item.status = 'APPROVED'
+  item.reviewRemark = body?.remark ? str(body.remark) : undefined
+  item.reviewedAt = now()
+  item.version += 1
+  return item
+})
+
+on('POST', '/people/transfer-requests/:id/reject', ({ config, params, body }) => {
+  const account = requireAccount(config)
+  const item = findTransfer(params.id)
+  requireTransferReviewer(account, item.toSchoolOrgId)
+  if (item.status !== 'PENDING') throw new MockHttpError(409, 'STATE_CONFLICT', '该申请已处理')
+  const remark = str(body?.remark)
+  if (remark.length < 2) throw new MockHttpError(400, 'INVALID_ARGUMENT', '请填写驳回原因')
+  item.status = 'REJECTED'
+  item.reviewRemark = remark
+  item.reviewedAt = now()
+  item.version += 1
+  return item
 })
 
 // --- 字典类型 DictType ---
@@ -1328,8 +1464,8 @@ on('POST', '/materials', ({ config, body }) => {
     ownerId: str(body.ownerId),
     ownerName: persons.find((p) => p.id === body.ownerId)?.realName || teams.find((t) => t.id === body.ownerId)?.name,
     materialType: str(body.materialType),
-    materialLabel: typeLabels[str(body.materialType)] || '履历材料',
-    title: str(body.title) || '新履历材料',
+    materialLabel: typeLabels[str(body.materialType)] || '证明材料',
+    title: str(body.title) || '新证明材料',
     description: str(body.description),
     fileName: str(body.fileName) || '材料文件.pdf',
     reviewStatus: 'PENDING' as const,

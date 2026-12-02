@@ -101,18 +101,35 @@ const teams = ref<Team[]>([])
 const dialogVisible = ref(false)
 const editingId = ref<string | null>(null)
 const ownOrgTypes = computed(() => accountOrgTypes(auth.roles))
+/** 当前账号可见组织节点的类型集合；学校端组织列表开放后含下属球队（TEAM）节点。 */
+const availableOrgTypes = computed(
+  () => new Set<Organization['orgType']>(orgs.value.map((org) => org.orgType)),
+)
+/** 本校球队对应的组织节点：球队组织 code 即球队 teamNo。 */
+const teamOrgOptions = computed(() =>
+  orgs.value.filter((org) => org.enabled && org.orgType === 'TEAM'),
+)
+function teamOrgLabel(org: Organization) {
+  return teams.value.find((team) => team.teamNo && team.teamNo === org.code)?.name || org.name
+}
+/** 选择球队组织后自动绑定球队，避免账号只有组织归属却没有球队。 */
+function syncTeamBinding() {
+  const org = orgs.value.find((item) => item.id === form.orgId)
+  if (!org || org.orgType !== 'TEAM') return
+  const team = teams.value.find((item) => item.teamNo && item.teamNo === org.code)
+  if (team) form.teamIds = [team.id]
+}
 
 /**
  * 非管理员建号时机构固定为本人所属节点，不能选择下级组织。
  * 角色要求的组织类型与本人机构不一致时，后端会返回 400，这里提前禁用。
+ * 学校端组织列表开放后可看到本校球队节点（TEAM），此时允许为本校球队建号。
  * 编辑既有账号不受影响：目标账号可位于下级组织。
  */
 function roleBlocked(role: RoleCode) {
-  return (
-    !auth.isAdmin &&
-    !editingId.value &&
-    !roleFitsOrg(role, ownOrgTypes.value)
-  )
+  if (auth.isAdmin || editingId.value) return false
+  const types = availableOrgTypes.value
+  return !roleFitsOrg(role, types.size ? types : ownOrgTypes.value)
 }
 const editingRow = ref<Account | null>(null)
 const saving = ref(false)
@@ -260,12 +277,10 @@ async function load() {
 }
 
 async function loadBase() {
-  // 组织管理仍仅 ADMIN；球队列表已对市州/学校开放，用于建号时绑定球队。
-  // 非管理员不请求组织结构，避免必然 403；建号默认使用本人所属机构。
+  // 组织列表按账号数据范围返回子树：管理员全量，学校端为本校及下属球队节点。
+  // 后端未放开组织读取权限时静默失败，学校端退回仅本人学校节点，不影响其他功能。
   const requests: Promise<unknown>[] = [
-    auth.isAdmin
-      ? orgApi.list({ page: 1, pageSize: 500 })
-      : Promise.resolve(null),
+    orgApi.list({ page: 1, pageSize: 500 }, { silentError: true }),
     teamApi.list({ page: 1, pageSize: 300 }),
   ]
   const [orgRes, teamRes] = await Promise.allSettled(requests)
@@ -277,9 +292,14 @@ async function loadBase() {
     teamRes.status === 'fulfilled'
       ? (teamRes.value as { items: Team[] }).items
       : []
-  // 学校端没有组织结构接口；用本校球队的 schoolName 合成本人组织，
+  // 学校端拿不到组织树时，用本校球队的 schoolName 合成本人组织，
   // 让账号表、邀请与建号表单显示学校名称而不是组织 ID。
-  if (!auth.isAdmin && auth.roles.includes('UNIVERSITY') && ownOrgId.value) {
+  if (
+    !auth.isAdmin &&
+    auth.roles.includes('UNIVERSITY') &&
+    ownOrgId.value &&
+    !orgs.value.some((org) => org.id === ownOrgId.value)
+  ) {
     orgs.value = [
       {
         id: ownOrgId.value,
@@ -395,7 +415,7 @@ async function save() {
     return ElMessage.warning('所选角色需要绑定下级组织，当前账号只能在本机构建号')
   }
   if (playerRoleSelection.value.length && !form.personId) {
-    return ElMessage.warning('运动员 / 教练账号必须关联人员档案，否则个人资料与履历材料无法读取')
+    return ElMessage.warning('运动员 / 教练账号必须关联人员档案，否则个人资料与证明材料无法读取')
   }
   if (personKindMismatch.value) {
     return ElMessage.warning('所选人员档案的身份类型与账号角色不一致，请改选运动员或教练员档案')
@@ -403,6 +423,14 @@ async function save() {
   if (!auth.isAdmin && !form.orgId) form.orgId = ownOrgId.value
   if (!form.orgId) {
     return ElMessage.warning(auth.isAdmin ? '请选择所属机构' : '当前账号未绑定机构，无法建号')
+  }
+  // 球队账号必须绑定球队组织节点，学校端不能把 TEAM 角色挂在学校节点上。
+  if (form.roles.includes('TEAM')) {
+    const org = orgs.value.find((item) => item.id === form.orgId)
+    if (org && org.orgType !== 'TEAM') {
+      return ElMessage.warning('球队账号需选择本校球队对应的组织')
+    }
+    syncTeamBinding()
   }
   saving.value = true
   try {
@@ -768,7 +796,7 @@ onMounted(() => {
       :closable="false"
       show-icon
       :title="`本数据范围内有 ${unboundTotal} 个运动员 / 教练账号未绑定人员档案`"
-      description="这类账号无法读取个人资料与履历材料，也无法从人员档案追溯身份。请点击行内「补绑」关联档案；人员记录不存在时先到人员管理建档。"
+      description="这类账号无法读取个人资料与证明材料，也无法从人员档案追溯身份。请点击行内「补绑」关联档案；人员记录不存在时先到人员管理建档。"
     />
 
     <div class="stat-grid">
@@ -910,19 +938,24 @@ onMounted(() => {
           </el-checkbox-group>
           <p class="field-hint">
             仅显示当前账号角色策略内可授予的角色；新建账号默认归属当前机构。
-            标记“需下级组织”的角色请由管理员选择对应下级组织后创建。
+            学校端可为下属球队建号：选择球队角色后，在“所属机构”中选择本校球队组织。
           </p>
         </el-form-item>
         <el-form-item label="所属机构" required>
           <el-select
-            v-if="auth.isAdmin"
+            v-if="auth.isAdmin || teamOrgOptions.length"
             v-model="form.orgId"
             filterable
             clearable
             style="width: 100%"
             placeholder="请选择账号归属机构"
           >
-            <el-option v-for="org in orgs" :key="org.id" :label="org.name" :value="org.id" />
+            <el-option
+              v-for="org in orgs"
+              :key="org.id"
+              :label="org.orgType === 'TEAM' ? teamOrgLabel(org) : org.name"
+              :value="org.id"
+            />
           </el-select>
           <el-input v-else :model-value="formOrgLabel" disabled />
         </el-form-item>
@@ -972,7 +1005,7 @@ onMounted(() => {
           :closable="false"
           show-icon
           title="人员档案身份与账号角色不匹配"
-          description="运动员角色需绑定运动员档案，教练员角色需绑定教练员档案，否则个人资料与履历材料无法对应。"
+          description="运动员角色需绑定运动员档案，教练员角色需绑定教练员档案，否则个人资料与证明材料无法对应。"
         />
         <el-form-item label="账号状态">
           <el-switch v-model="form.enabled" active-text="启用" inactive-text="停用" />

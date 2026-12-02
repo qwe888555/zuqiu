@@ -182,7 +182,7 @@ onMounted(async () => {
   <div class="page">
     <PageHeader
       title="球员遴选档案"
-      description="按姓名、完整证件号或球队检索运动员档案。档案聚合个人资料、报名记录、遴选评分、履历材料与近期比赛。"
+      description="按姓名、完整证件号或球队检索运动员档案。档案聚合个人资料、报名记录、遴选评分、证明材料与近期比赛。"
     >
       <template #actions>
         <el-button :icon="Refresh" @click="refresh">刷新</el-button>
@@ -347,14 +347,14 @@ onMounted(async () => {
           </section>
 
           <section class="dossier-section">
-            <h3>履历材料 <small>{{ detailMaterials.length }} 份</small></h3>
+            <h3>证明材料 <small>{{ detailMaterials.length }} 份</small></h3>
             <div class="material-list">
               <div v-for="material in detailMaterials" :key="material.id" class="material-row">
                 <span class="material-row__type">{{ material.materialLabel }}</span>
                 <strong>{{ material.title }}</strong>
                 <StatusTag :status="material.reviewStatus" kind="review" />
               </div>
-              <el-empty v-if="!detailMaterials.length" description="暂无履历材料" :image-size="60" />
+              <el-empty v-if="!detailMaterials.length" description="暂无证明材料" :image-size="60" />
             </div>
           </section>
 

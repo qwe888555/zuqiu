@@ -149,6 +149,13 @@ export const MENU_SECTIONS: MenuSection[] = [
         icon: OfficeBuilding,
         roles: ['UNIVERSITY'],
       },
+      {
+        key: 'school-transfers',
+        title: '转入申请',
+        path: '/console/school/transfers',
+        icon: Tickets,
+        roles: ['UNIVERSITY', 'ADMIN'],
+      },
     ],
   },
   {
@@ -198,7 +205,7 @@ export const MENU_SECTIONS: MenuSection[] = [
       },
       {
         key: 'materials',
-        title: '履历材料',
+        title: '证明材料',
         path: '/console/materials',
         icon: Collection,
         roles: PLAYERS,

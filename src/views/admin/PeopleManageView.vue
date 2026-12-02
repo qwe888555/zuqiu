@@ -16,12 +16,12 @@ import {
   Search,
   UploadFilled,
 } from '@element-plus/icons-vue'
-import { fileApi, materialApi, orgApi, personApi, teamApi } from '../../api'
+import { accountApi, fileApi, materialApi, orgApi, personApi, teamApi } from '../../api'
 import { useAuthStore } from '../../stores/auth'
 import type { Material, Organization, Person, PersonKind } from '../../api/types'
 import { COACH_CATEGORY_LABELS, educationOptionsFor } from '../../config/labels'
 import { fetchAllPages, mapLimit } from '../../utils/asyncPool'
-import { httpMessageOf } from '../../utils/httpError'
+import { httpMessageOf, httpStatusOf } from '../../utils/httpError'
 import { isBirthDateMatchIdCard, isValidIdCard, isValidRealName } from '../../utils/idCard'
 import {
   buildPersonImportPayload,
@@ -54,7 +54,7 @@ const canReviewPerson = computed(
     auth.roles.includes('CITY') ||
     auth.roles.includes('PROVINCE_REVIEWER'),
 )
-/** 履历材料审核仍归学校端/管理员（材料域口径，与人员档案审核分离）。 */
+/** 证明材料审核仍归学校端/管理员（材料域口径，与人员档案审核分离）。 */
 const canReviewMaterial = computed(() => auth.isAdmin || auth.isUniversity)
 /** 审核端只读：不显示建档/导入/编辑等写操作入口。 */
 const isReviewerOnly = computed(() => !canManagePeople.value)
@@ -116,12 +116,12 @@ const materialOwner = ref<Person | null>(null)
 const reviewingMaterialId = ref('')
 const submittingPersonId = ref('')
 const reviewingPersonId = ref('')
-/** 管理员/学校端代传履历材料：人员管理 → 材料抽屉 → 上传材料。 */
+/** 管理员/学校端代传证明材料：人员管理 → 材料抽屉 → 上传材料。 */
 const materialUploadVisible = ref(false)
 const materialUploading = ref(false)
 const materialSaving = ref(false)
 const materialForm = reactive({ materialType: 'ATHLETE_CERTIFICATE', title: '', fileName: '', fileId: '' })
-/** 个人履历材料类型：必须与 docs/csv/material_types.csv 种子 code 一致（PERSON 归属）。 */
+/** 个人证明材料类型：必须与 docs/csv/material_types.csv 种子 code 一致（PERSON 归属）。 */
 const MATERIAL_TYPE_OPTIONS: Array<{ value: string; label: string; kinds: PersonKind[] }> = [
   { value: 'STUDENT_STATUS', label: '学籍证明', kinds: ['ATHLETE'] },
   { value: 'EDUCATION', label: '学历证明', kinds: ['ATHLETE'] },
@@ -407,6 +407,88 @@ async function openEdit(row: Person) {
   }
 }
 
+/**
+ * 建档后可选处理学生登录账号：新建账号，或关联学生已有账号（升学/转校场景
+ * 复用原账号，避免因换学校重复建号导致历史数据割裂）。
+ */
+async function offerStudentAccount(person: Person) {
+  if (!(auth.isAdmin || auth.roles.includes('UNIVERSITY'))) return
+  const orgId = person.schoolOrgId || auth.user?.orgId
+  if (!orgId) return
+  // 建档可能是教练员：账号角色按人员身份授予，避免给教练建出运动员账号。
+  const isCoach = person.kinds.includes('COACH') && !person.kinds.includes('ATHLETE')
+  const roleLabel = isCoach ? '教练员' : '学生'
+  const accountRole: 'COACH' | 'ATHLETE' = isCoach ? 'COACH' : 'ATHLETE'
+  try {
+    await ElMessageBox.confirm(
+      `是否为「${person.realName}」创建或关联${roleLabel}登录账号？已有账号（如升学、转校、调动）请选择「关联已有账号」。`,
+      `${roleLabel}登录账号`,
+      {
+        confirmButtonText: '创建新账号',
+        cancelButtonText: '关联已有账号',
+        distinguishCancelAndClose: true,
+        type: 'info',
+      },
+    )
+    const { value } = await ElMessageBox.prompt(
+      '请输入登录账号（建议使用手机号）；初始密码与登录账号一致，首次登录需修改。',
+      `创建${roleLabel}账号`,
+      {
+        inputValue: '',
+        inputPattern: /^[A-Za-z0-9_@.-]{4,32}$/,
+        inputErrorMessage: '账号需 4-32 位字母、数字或 _ @ . -',
+      },
+    )
+    await accountApi.create({
+      username: value.trim(),
+      displayName: person.realName,
+      roles: [accountRole],
+      orgId,
+      personId: person.id,
+      enabled: true,
+    })
+    ElMessage.success(`${roleLabel}账号已创建，初始密码与登录账号一致`)
+  } catch (action) {
+    if (action !== 'cancel') return
+    try {
+      const { value } = await ElMessageBox.prompt(
+        `请输入${roleLabel}已有账号的登录名或手机号，用于检索并关联该档案。`,
+        '关联已有账号',
+        { inputPattern: /.+/, inputErrorMessage: '请输入登录名或手机号' },
+      )
+      const res = await accountApi.list({
+        username: value.trim(),
+        unbound: 'true',
+        page: 1,
+        pageSize: 10,
+      })
+      const target = res.items.find(
+        (item) => !item.personId && item.roles.includes(accountRole),
+      )
+      if (!target) {
+        return ElMessage.warning(
+          `未找到可关联的未绑定${roleLabel}账号，请先到「参赛账号」确认账号已创建`,
+        )
+      }
+      // 关联后账号归属新学校；跨校（升学/调动）时清空原球队绑定，避免残留他校球队。
+      const orgChanged = !!target.orgId && target.orgId !== orgId
+      await accountApi.update(target.id, {
+        username: target.username,
+        displayName: target.displayName,
+        roles: [...target.roles],
+        orgId,
+        teamIds: orgChanged ? [] : [...(target.teamIds || [])],
+        personId: person.id,
+        enabled: target.enabled,
+        version: target.version,
+      })
+      ElMessage.success(`已关联${roleLabel}已有账号`)
+    } catch {
+      // 用户取消关联
+    }
+  }
+}
+
 async function save() {
   if (!form.realName.trim()) return ElMessage.warning('请填写姓名')
   if (!isValidRealName(form.realName)) {
@@ -516,10 +598,25 @@ async function save() {
         pendingSubmitPerson.value = null
         ElMessage.success('人员档案已创建并提交审核')
       }
+      await offerStudentAccount(latest)
     }
     dialogVisible.value = false
     await load()
-  } catch {
+  } catch (error) {
+    // 身份证号全局唯一：重复建档说明该学生已有档案，不能重建，只能关联账号或转校迁移。
+    if (
+      !editingId.value &&
+      !pendingSubmitPerson.value &&
+      httpStatusOf(error) === 409 &&
+      httpMessageOf(error).includes('证件号')
+    ) {
+      ElMessageBox.alert(
+        '该身份证号已存在人员档案。同一学生不要重复建档：同校升学请用「关联已有账号」复用原档案，跨校升学/转学请走转校迁移（档案与账号一起迁移）。',
+        '该学生已有档案',
+        { confirmButtonText: '知道了', type: 'warning' },
+      ).catch(() => {})
+      return
+    }
     if (pendingSubmitPerson.value) {
       // 提交可能已生效但响应丢失：读回状态，避免把已提交档案误判为草稿。
       try {
@@ -671,7 +768,7 @@ async function downloadMaterial(material: Material) {
   const fileId = material.fileIds?.[0]
   if (!fileId) return ElMessage.warning('该材料暂无可下载文件，请本人重新上传')
   try {
-    const downloaded = await fileApi.download(fileId, material.fileName || '履历材料')
+    const downloaded = await fileApi.download(fileId, material.fileName || '证明材料')
     ElMessage.success(downloaded ? '文件已开始下载' : '演示环境已模拟下载，接入后端后将下载真实文件')
   } catch {
     // 拦截器提示
@@ -1454,7 +1551,7 @@ onMounted(() => {
         <div class="material-head__row">
           <div>
             <span class="material-head__eyebrow">个人材料</span>
-            <h2>{{ materialOwner?.realName || '人员' }} · 履历材料</h2>
+            <h2>{{ materialOwner?.realName || '人员' }} · 证明材料</h2>
             <p>{{ materialOwner?.schoolName || '学校未登记' }} · 待审核材料需逐份给出结论。</p>
           </div>
           <el-button v-if="canManagePeople" type="primary" :icon="Plus" @click="openMaterialUpload">上传材料</el-button>
@@ -1496,11 +1593,11 @@ onMounted(() => {
             </div>
           </div>
         </div>
-        <el-empty v-if="!materialsLoading && !materials.length" description="该人员暂无履历材料" :image-size="80" />
+        <el-empty v-if="!materialsLoading && !materials.length" description="该人员暂无证明材料" :image-size="80" />
       </div>
     </el-drawer>
 
-    <el-dialog v-model="materialUploadVisible" title="上传履历材料" width="480px">
+    <el-dialog v-model="materialUploadVisible" title="上传证明材料" width="480px">
       <el-form label-width="88px">
         <el-form-item label="材料类型" required>
           <el-select v-model="materialForm.materialType" style="width: 100%">

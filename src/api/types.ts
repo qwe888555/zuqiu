@@ -149,6 +149,8 @@ export interface Region {
 export interface School {
   id: string
   name: string
+  /** 学校对应的组织节点 ID；转学申请选目标学校时提交该值（后端需在 school_out 返回）。 */
+  orgId?: string
   code?: string
   /** 学校类别编码（字典项值）：PRIMARY/JUNIOR/SENIOR/NINE_YEAR/COMPLETE/MIDDLE_VOC 等 */
   schoolType: string
@@ -159,6 +161,49 @@ export interface School {
   isActive: boolean
   createdAt?: string
   updatedAt?: string
+}
+
+/** 转学/升学申请状态：待目标学校确认 → 通过/驳回，本人可撤回。 */
+export type TransferStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELED'
+
+/** 跨校迁移人员档案与账号的申请（同校升学不建申请，走「关联已有账号」）。 */
+export interface TransferRequest {
+  id: string
+  personId: string
+  personName?: string
+  /** 人员身份：运动员/教练员，用于转入申请列表区分。 */
+  personKinds?: string[]
+  maskedIdNumber?: string
+  fromSchoolOrgId?: string
+  fromSchoolName?: string
+  toSchoolOrgId: string
+  toSchoolName?: string
+  reason: string
+  status: TransferStatus
+  reviewRemark?: string
+  createdAt?: string
+  reviewedAt?: string
+  version: number
+}
+
+/** 档案更正申请状态：本人提交 → 审核通过/驳回。 */
+export type CorrectionStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
+
+/** 证件类字段本人不能直接改，走「申请更正 + 审核生效」。 */
+export interface CorrectionRequest {
+  id: string
+  personId: string
+  personName?: string
+  /** 更正字段：当前仅支持身份证号。 */
+  field: 'ID_NUMBER'
+  /** 新证件号脱敏展示，未审核通过前不回显完整号码。 */
+  newValueMasked?: string
+  reason: string
+  status: CorrectionStatus
+  reviewRemark?: string
+  createdAt?: string
+  reviewedAt?: string
+  version: number
 }
 
 export interface DictType {

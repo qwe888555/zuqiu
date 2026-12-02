@@ -4,6 +4,7 @@ import type {
   Account,
   AuditLog,
   Content,
+  CorrectionRequest,
   CurrentUser,
   DictItem,
   DictType,
@@ -53,6 +54,7 @@ import type {
   Team,
   TeamCoach,
   TeamMember,
+  TransferRequest,
 } from './types'
 import type { StandingRow } from '../utils/statsAggregation'
 
@@ -78,8 +80,11 @@ export const meApi = {
   publishMessage: (data: Query) => http.post<{ count: number }>('/messages', data),
   profile: (options?: RequestOptions) => http.get<Person>('/me/profile', undefined, options),
   /** 本人档案更新：version 必填（乐观锁），缺失后端返回 400 INVALID_ARGUMENT。 */
-  updateProfile: (data: Partial<Person> & { version: number }) =>
-    http.put<Person>('/me/profile', data),
+  updateProfile: (data: Partial<Person> & { version: number }, options?: RequestOptions) =>
+    http.put<Person>('/me/profile', data, options),
+  /** 本人修改手机号前先发短信验证码（手机号涉及登录与通知，必须验真）。 */
+  sendPhoneCode: (phone: string) =>
+    http.post<{ success: boolean }>('/me/profile/phone-code', { phone }, { silentError: true }),
   teams: (options?: RequestOptions) => http.get<Team[]>('/me/teams', undefined, options),
   /** 本人参赛数据：赛事/球队/场次/进球/红黄牌（服务端聚合，运动员与教练均可）。 */
   competitions: (options?: RequestOptions) =>
@@ -129,7 +134,8 @@ export const accountApi = {
 }
 
 export const orgApi = {
-  list: (params: Query) => http.get<PageResult<Organization>>('/organizations', params),
+  list: (params: Query, options?: RequestOptions) =>
+    http.get<PageResult<Organization>>('/organizations', params, options),
   create: (data: Query) => http.post<Organization>('/organizations', data),
   get: (id: string) => http.get<Organization>(`/organizations/${id}`),
   update: (id: string, data: Query) => http.put<Organization>(`/organizations/${id}`, data),
@@ -308,6 +314,35 @@ export const personApi = {
   /** 人员档案审核；市州/省级/管理员可调用，REJECT 时必须提供 reason。 */
   review: (id: string, data: { decision: 'APPROVE' | 'REJECT'; reason?: string; version: number }) =>
     http.post<Person>(`/people/${id}/review`, data),
+}
+
+/**
+ * 转学/升学申请：跨校时由本人发起，目标学校确认后服务端在同一事务内
+ * 迁移人员档案归属、账号归属并退出原球队。接口待后端上线。
+ */
+export const transferApi = {
+  apply: (data: { targetSchoolOrgId: string; reason: string }) =>
+    http.post<TransferRequest>('/people/transfer-requests', data),
+  /** scope=mine 本人申请；scope=incoming 目标学校待确认（管理员按数据范围）。 */
+  list: (params: Query, options?: RequestOptions) =>
+    http.get<PageResult<TransferRequest>>('/people/transfer-requests', params, options),
+  cancel: (id: string) => http.post<TransferRequest>(`/people/transfer-requests/${id}/cancel`),
+  approve: (id: string, data: { remark?: string }) =>
+    http.post<TransferRequest>(`/people/transfer-requests/${id}/approve`, data),
+  /** 驳回必须说明原因，便于本人补正后重新申请。 */
+  reject: (id: string, data: { remark: string }) =>
+    http.post<TransferRequest>(`/people/transfer-requests/${id}/reject`, data),
+}
+
+/**
+ * 档案更正申请：身份证号等证件字段本人不能直接改，提交后由审核端确认生效。
+ * 接口待后端上线，页面 404 时只提示、不报错。
+ */
+export const correctionApi = {
+  apply: (data: { field: 'ID_NUMBER'; newIdNumber: string; reason: string }) =>
+    http.post<CorrectionRequest>('/people/correction-requests', data),
+  list: (params: Query, options?: RequestOptions) =>
+    http.get<PageResult<CorrectionRequest>>('/people/correction-requests', params, options),
 }
 
 export const materialApi = {

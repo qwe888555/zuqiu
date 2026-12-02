@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import { Collection, Lock, Refresh } from '@element-plus/icons-vue'
-import { meApi } from '../../api'
-import type { Person } from '../../api/types'
-import { educationLabel, educationOptionsFor } from '../../config/labels'
+import { ElMessage, ElMessageBox, type UploadRequestOptions } from 'element-plus'
+import { Camera, Collection, EditPen, Lock, OfficeBuilding, Refresh } from '@element-plus/icons-vue'
+import { correctionApi, fileApi, meApi, schoolApi, transferApi } from '../../api'
+import type { CorrectionRequest, CorrectionStatus, Person, TransferRequest } from '../../api/types'
+import { COACH_CATEGORY_LABELS, educationLabel, educationOptionsFor } from '../../config/labels'
+import { isBirthDateMatchIdCard, isValidIdCard } from '../../utils/idCard'
 import { useAuthStore } from '../../stores/auth'
 import { httpStatusOf } from '../../utils/httpError'
 import PageHeader from '../../components/common/PageHeader.vue'
@@ -24,7 +25,32 @@ const form = reactive({
   gender: '',
   birthDate: '',
   education: '',
+  coachCategory: '',
 })
+
+/** 本人可提交字段：手机号/验证码与头像走后端待开通字段，类型上先放宽。 */
+type ProfilePayload = Partial<Person> & {
+  version: number
+  phone?: string
+  phoneCode?: string
+}
+
+/** 教练员类别字典与后端 seed 一致，仅教练身份展示与提交。 */
+const coachCategoryOptions = Object.entries(COACH_CATEGORY_LABELS).map(([value, label]) => ({
+  value,
+  label,
+}))
+
+function coachCategoryLabel(code?: Person['coachCategory']) {
+  if (!code) return ''
+  return COACH_CATEGORY_LABELS[code as keyof typeof COACH_CATEGORY_LABELS] || code
+}
+
+/** 后端未提供接口/字段时按「待开通」处理，页面对应入口置灰提示。 */
+function isApiUnavailable(error: unknown, statuses: number[] = [400, 404, 422]) {
+  const status = httpStatusOf(error)
+  return status !== undefined && statuses.includes(status)
+}
 
 const GENDER_LABELS: Record<string, string> = {
   MALE: '男',
@@ -43,29 +69,13 @@ const kindLabel = computed(() => {
 })
 const canEdit = computed(() => !!person.value && profileState.value === 'ready')
 
-type ProfileField = 'realName' | 'gender' | 'birthDate' | 'education'
-
-/**
- * 人员档案里已登记的值属于账号“自带”信息（由管理员建档/导入/种子数据写入），
- * 个人端只读；只有未登记字段允许本人补填，避免修改关键字段触发重新审核。
- */
-function isRegistered(field: ProfileField): boolean {
-  return !!String(person.value?.[field] ?? '').trim()
-}
-
-const editableFields = computed<ProfileField[]>(() =>
-  (['realName', 'gender', 'birthDate', 'education'] as ProfileField[]).filter(
-    (field) => !isRegistered(field),
-  ),
-)
-const hasEditableFields = computed(() => editableFields.value.length > 0)
-
 function fillForm(source: Person) {
   Object.assign(form, {
     realName: source.realName || '',
     gender: source.gender || '',
     birthDate: source.birthDate || '',
     education: source.education || '',
+    coachCategory: source.coachCategory || '',
   })
 }
 
@@ -78,6 +88,7 @@ async function load() {
     person.value = result
     profileState.value = 'ready'
     fillForm(result)
+    void refreshAvatar()
   } catch (error) {
     person.value = null
     profileState.value = httpStatusOf(error) === 404 ? 'unbound' : 'error'
@@ -90,26 +101,30 @@ async function load() {
 
 async function save() {
   if (!person.value) return ElMessage.warning('账号尚未绑定人员档案，无法修改个人资料')
-  if (!hasEditableFields.value) return ElMessage.warning('档案信息均已登记，个人端只读，如需修改请联系管理员')
-  if (!isRegistered('realName') && !form.realName.trim()) return ElMessage.warning('请填写真实姓名')
+  if (!form.realName.trim()) return ElMessage.warning('请填写真实姓名')
   const current = person.value
+  const keyChanged =
+    form.realName.trim() !== (current.realName || '') ||
+    (form.gender || '') !== (current.gender || '') ||
+    form.birthDate !== (current.birthDate || '')
   saving.value = true
   try {
-    // 后端 MyProfileUpdate 为严格模式：schoolName 属派生字段，提交会被 400 拒绝；
-    // coachCategory 虽被接收但不持久化、不回显，故不提交，避免“保存成功但值消失”。
-    person.value = await meApi.updateProfile({
+    // 后端 MyProfileUpdate 接受姓名/性别/出生日期/学历/教练类别；学校归属、证件与手机号走各自入口。
+    const payload: ProfilePayload = {
       version: current.version,
-      // 已登记字段始终回传档案原值，避免只读字段被表单状态意外覆盖。
-      realName: isRegistered('realName') ? current.realName : form.realName,
-      // 未选择时省略，避免把“未登记”静默改成默认值。
-      gender: isRegistered('gender') ? current.gender : ((form.gender || undefined) as Person['gender']),
-      birthDate: isRegistered('birthDate') ? current.birthDate : form.birthDate || undefined,
-      // 后端 education 未传＝保留原值，传空串才会清空；已登记时回传原值，未登记时提交表单值。
-      education: isRegistered('education') ? current.education || '' : form.education.trim(),
-    })
+      realName: form.realName.trim(),
+      gender: (form.gender || undefined) as Person['gender'],
+      birthDate: form.birthDate || undefined,
+      // education 未传＝保留原值，传空串才会清空。
+      education: form.education.trim(),
+    }
+    if (isCoachPerson.value) payload.coachCategory = form.coachCategory || undefined
+    person.value = await meApi.updateProfile(payload)
     fillForm(person.value)
     profileState.value = 'ready'
-    ElMessage.success('档案已更新')
+    ElMessage.success(
+      keyChanged ? '档案已更新，姓名/性别/出生日期变更后需重新审核' : '档案已更新',
+    )
     await auth.fetchMe()
     editing.value = false
   } catch (error) {
@@ -132,10 +147,6 @@ function startEdit() {
     )
     return
   }
-  if (!hasEditableFields.value) {
-    ElMessage.warning('档案信息均已登记，个人端只读，如需修改请联系管理员')
-    return
-  }
   editing.value = true
 }
 
@@ -148,14 +159,345 @@ function cancelEdit() {
   editing.value = false
 }
 
-onMounted(load)
+// ------------------------------------------------------------------ 转学 / 升学
+/** 跨校升学或转学：本人发起，目标学校确认后由服务端迁移档案与账号，无需重建。 */
+const transferVisible = ref(false)
+const transferSaving = ref(false)
+const transferLoading = ref(false)
+/** 目标学校候选：仅启用且后端返回 orgId 的学校，并排除本校。 */
+const targetSchools = ref<Array<{ value: string; label: string }>>([])
+const myTransfers = ref<TransferRequest[]>([])
+/** 404 表示转校接口尚未上线，页面只提示、不报错。 */
+const transferUnavailable = ref(false)
+const transferForm = reactive({ targetSchoolOrgId: '', reason: '' })
+const pendingTransfer = computed(() => myTransfers.value.find((item) => item.status === 'PENDING'))
+/** 教练员同样会调动学校：文案按人员身份切换，避免给教练显示「升学」字样。 */
+const isCoachPerson = computed(() => (person.value?.kinds || []).includes('COACH'))
+const transferTitle = computed(() => (isCoachPerson.value ? '调动 / 变更学校' : '转学 / 升学'))
+const transferDesc = computed(() =>
+  isCoachPerson.value
+    ? '跨校调动时由本人发起申请；目标学校确认后，人员档案、证明材料与登录账号一并迁入新学校，原学校球队任职关系退出，档案重新审核。'
+    : '小学毕业升入初中、跨校转学时由本人发起申请；目标学校确认后，人员档案、证明材料与登录账号一并迁入新学校，原球队关系退出，档案重新审核。',
+)
+const transferActionLabel = computed(() =>
+  isCoachPerson.value ? '申请变更学校' : '申请转学 / 升学',
+)
+const transferReasonLabel = computed(() =>
+  isCoachPerson.value ? '调动原因' : '转学 / 升学原因',
+)
+const transferReasonPlaceholder = computed(() =>
+  isCoachPerson.value
+    ? '如：2027 年调入该校担任足球教练'
+    : '如：2026 年小学毕业升入该校初中部',
+)
+const TRANSFER_STATUS_LABELS: Record<TransferRequest['status'], string> = {
+  PENDING: '待确认',
+  APPROVED: '已迁入',
+  REJECTED: '已驳回',
+  CANCELED: '已撤回',
+}
+
+function transferTagType(status: TransferRequest['status']) {
+  if (status === 'APPROVED') return 'success'
+  if (status === 'REJECTED') return 'danger'
+  if (status === 'PENDING') return 'warning'
+  return 'info'
+}
+
+async function loadMyTransfers() {
+  transferLoading.value = true
+  try {
+    const result = await transferApi.list(
+      { scope: 'mine', page: 1, pageSize: 10 },
+      { silentError: true },
+    )
+    myTransfers.value = result.items
+    transferUnavailable.value = false
+  } catch (error) {
+    myTransfers.value = []
+    transferUnavailable.value = httpStatusOf(error) === 404
+  } finally {
+    transferLoading.value = false
+  }
+}
+
+async function loadTargetSchools() {
+  try {
+    // 学校列表对所有角色开放；缺少 orgId 的学校无法作为迁移目标，直接排除。
+    const result = await schoolApi.list({ isActive: true, page: 1, pageSize: 200 })
+    targetSchools.value = result.items
+      .filter((school) => school.orgId && school.orgId !== auth.user?.orgId)
+      .map((school) => ({ value: school.orgId as string, label: school.name }))
+  } catch {
+    targetSchools.value = []
+  }
+}
+
+async function openTransfer() {
+  if (!person.value) return ElMessage.warning('账号尚未绑定人员档案，无法申请变更学校')
+  if (pendingTransfer.value) {
+    return ElMessage.warning('已有待确认的变更申请，请等待目标学校处理或先撤回')
+  }
+  Object.assign(transferForm, { targetSchoolOrgId: '', reason: '' })
+  transferVisible.value = true
+  await loadTargetSchools()
+}
+
+async function submitTransfer() {
+  if (!transferForm.targetSchoolOrgId) return ElMessage.warning('请选择目标学校')
+  if (transferForm.reason.trim().length < 5) {
+    return ElMessage.warning('请填写转学/升学原因（至少 5 个字）')
+  }
+  transferSaving.value = true
+  try {
+    await transferApi.apply({
+      targetSchoolOrgId: transferForm.targetSchoolOrgId,
+      reason: transferForm.reason.trim(),
+    })
+    ElMessage.success('转学申请已提交，等待目标学校确认')
+    transferVisible.value = false
+    await loadMyTransfers()
+  } catch (error) {
+    if (httpStatusOf(error) === 404) {
+      ElMessage.warning('转校申请功能待服务端开通')
+    }
+  } finally {
+    transferSaving.value = false
+  }
+}
+
+async function cancelTransfer(item: TransferRequest) {
+  try {
+    await ElMessageBox.confirm('撤回后如需转学需重新提交申请，确定撤回？', '撤回转学申请', {
+      type: 'warning',
+      confirmButtonText: '撤回',
+      cancelButtonText: '取消',
+    })
+  } catch {
+    return
+  }
+  try {
+    await transferApi.cancel(item.id)
+    ElMessage.success('申请已撤回')
+    await loadMyTransfers()
+  } catch {
+    // 拦截器提示
+  }
+}
+
+// ---------------------------------------------------------------- 本人自助维护
+const avatarSrc = ref('')
+const avatarUploading = ref(false)
+
+/** 头像可能只返回 fileId，展示前换取短期签名地址；换取失败保持占位。 */
+async function refreshAvatar() {
+  const current = person.value
+  if (!current) {
+    avatarSrc.value = ''
+    return
+  }
+  if (current.avatarUrl) {
+    avatarSrc.value = current.avatarUrl
+    return
+  }
+  avatarSrc.value = ''
+  if (!current.avatarFileId) return
+  try {
+    avatarSrc.value = (await fileApi.signedUrl(current.avatarFileId, 'thumbnail')).url
+  } catch {
+    // 非图片或签名失败时保持默认占位
+  }
+}
+
+async function uploadAvatar(options: UploadRequestOptions) {
+  const current = person.value
+  if (!current) return
+  const file = options.file
+  if (!file.type.startsWith('image/')) return ElMessage.warning('请选择图片文件')
+  if (file.size > 5 * 1024 * 1024) return ElMessage.warning('头像不能超过 5MB')
+  avatarUploading.value = true
+  let uploadedId = ''
+  try {
+    const record = await fileApi.upload(file, 'PERSON', current.id, 'AVATAR')
+    uploadedId = record.id
+    const payload: ProfilePayload = {
+      version: current.version,
+      realName: current.realName,
+      gender: current.gender,
+      birthDate: current.birthDate || undefined,
+      education: current.education || '',
+      avatarFileId: record.id,
+    }
+    if (isCoachPerson.value) payload.coachCategory = current.coachCategory || undefined
+    person.value = await meApi.updateProfile(payload, { silentError: true })
+    fillForm(person.value)
+    await refreshAvatar()
+    ElMessage.success('头像已更新')
+  } catch (error) {
+    // 后端尚未放开 avatarFileId 时清理已上传文件，避免留下孤立附件。
+    if (uploadedId) void fileApi.remove(uploadedId).catch(() => undefined)
+    if (isApiUnavailable(error)) {
+      ElMessage.warning('头像自助修改待服务端开通')
+    } else if (!uploadedId) {
+      // 上传阶段已由拦截器提示，这里不重复弹窗
+    } else {
+      ElMessage.warning('头像更新失败，请稍后重试')
+    }
+  } finally {
+    avatarUploading.value = false
+  }
+}
+
+// ---------------------------------------------------------------- 手机号（验证码）
+const phoneVisible = ref(false)
+const phoneSaving = ref(false)
+const phoneSending = ref(false)
+const phoneCodeSent = ref(false)
+const phoneForm = reactive({ phone: '', code: '' })
+
+function openPhone() {
+  phoneForm.phone = ''
+  phoneForm.code = ''
+  phoneCodeSent.value = false
+  phoneVisible.value = true
+}
+
+async function sendPhoneCode() {
+  const phone = phoneForm.phone.trim()
+  if (!/^1[3-9]\d{9}$/.test(phone)) return ElMessage.warning('请填写正确的 11 位手机号')
+  phoneSending.value = true
+  try {
+    await meApi.sendPhoneCode(phone)
+    phoneCodeSent.value = true
+    ElMessage.success('验证码已发送，请注意查收')
+  } catch (error) {
+    if (isApiUnavailable(error)) {
+      ElMessage.warning('短信验证码服务待服务端开通')
+    } else {
+      ElMessage.warning('验证码发送失败，请稍后重试')
+    }
+  } finally {
+    phoneSending.value = false
+  }
+}
+
+async function submitPhone() {
+  const current = person.value
+  if (!current) return
+  const phone = phoneForm.phone.trim()
+  if (!/^1[3-9]\d{9}$/.test(phone)) return ElMessage.warning('请填写正确的 11 位手机号')
+  if (!/^\d{4,8}$/.test(phoneForm.code.trim())) return ElMessage.warning('请填写收到的短信验证码')
+  phoneSaving.value = true
+  try {
+    const payload: ProfilePayload = {
+      version: current.version,
+      realName: current.realName,
+      gender: current.gender,
+      birthDate: current.birthDate || undefined,
+      education: current.education || '',
+      phone,
+      phoneCode: phoneForm.code.trim(),
+    }
+    if (isCoachPerson.value) payload.coachCategory = current.coachCategory || undefined
+    person.value = await meApi.updateProfile(payload, { silentError: true })
+    fillForm(person.value)
+    phoneVisible.value = false
+    ElMessage.success('手机号已更新')
+  } catch (error) {
+    if (isApiUnavailable(error)) {
+      ElMessage.warning('手机号自助修改待服务端开通')
+    } else {
+      ElMessage.warning('手机号修改失败，请稍后重试')
+    }
+  } finally {
+    phoneSaving.value = false
+  }
+}
+
+// ---------------------------------------------------------------- 身份证号更正申请
+const idVisible = ref(false)
+const idSaving = ref(false)
+const idForm = reactive({ newIdNumber: '', reason: '' })
+const myCorrections = ref<CorrectionRequest[]>([])
+const correctionLoading = ref(false)
+/** 接口未上线时置灰入口，避免反复点出报错。 */
+const correctionUnavailable = ref(false)
+const CORRECTION_STATUS_LABELS: Record<CorrectionStatus, string> = {
+  PENDING: '待审核',
+  APPROVED: '已通过',
+  REJECTED: '已驳回',
+}
+
+function correctionTagType(status: CorrectionStatus) {
+  if (status === 'APPROVED') return 'success'
+  if (status === 'REJECTED') return 'danger'
+  return 'warning'
+}
+
+async function loadCorrections() {
+  correctionLoading.value = true
+  try {
+    const { items } = await correctionApi.list(
+      { scope: 'mine', page: 1, pageSize: 10 },
+      { silentError: true },
+    )
+    myCorrections.value = items
+    correctionUnavailable.value = false
+  } catch (error) {
+    if (isApiUnavailable(error, [404, 405])) {
+      correctionUnavailable.value = true
+      myCorrections.value = []
+    }
+  } finally {
+    correctionLoading.value = false
+  }
+}
+
+function openIdCorrection() {
+  idForm.newIdNumber = ''
+  idForm.reason = ''
+  idVisible.value = true
+}
+
+async function submitIdCorrection() {
+  const newIdNumber = idForm.newIdNumber.trim().toUpperCase()
+  if (!isValidIdCard(newIdNumber)) return ElMessage.warning('请填写正确的 18 位身份证号')
+  if (person.value?.birthDate && !isBirthDateMatchIdCard(person.value.birthDate, newIdNumber)) {
+    return ElMessage.warning('新身份证号生日与档案出生日期不一致，请先更正出生日期或核对号码')
+  }
+  if (idForm.reason.trim().length < 5) return ElMessage.warning('请填写更正原因（至少 5 个字）')
+  idSaving.value = true
+  try {
+    await correctionApi.apply({
+      field: 'ID_NUMBER',
+      newIdNumber,
+      reason: idForm.reason.trim(),
+    })
+    ElMessage.success('更正申请已提交，待审核通过后生效')
+    idVisible.value = false
+    await loadCorrections()
+  } catch (error) {
+    if (isApiUnavailable(error, [404, 405])) {
+      correctionUnavailable.value = true
+      ElMessage.warning('证件更正申请待服务端开通')
+    }
+  } finally {
+    idSaving.value = false
+  }
+}
+
+onMounted(() => {
+  void load()
+  void loadMyTransfers()
+  void loadCorrections()
+})
 </script>
 
 <template>
   <div class="page">
     <PageHeader
       title="个人资料"
-      description="姓名、性别、出生日期与学历来自人员档案；已登记信息只读，仅未登记字段可由本人补填。"
+      description="本人可维护头像、手机号、姓名、性别、出生日期、学历与教练员类别；修改姓名、性别或出生日期后档案需重新审核，身份证号需提交更正申请。学生升学/转学、教练员调动请使用右侧迁移申请，档案与账号一起迁移，无需重新建号。"
     >
       <template #actions>
         <template v-if="editing">
@@ -164,7 +506,7 @@ onMounted(load)
         </template>
         <template v-else>
           <el-button :icon="Refresh" @click="load">刷新</el-button>
-          <el-button v-if="canEdit && hasEditableFields" type="primary" @click="startEdit">编辑资料</el-button>
+          <el-button v-if="canEdit" type="primary" @click="startEdit">编辑资料</el-button>
         </template>
       </template>
     </PageHeader>
@@ -192,7 +534,7 @@ onMounted(load)
       <section class="page-card profile-main">
         <div class="profile-hero">
           <span class="profile-hero__avatar">
-            <img v-if="person?.avatarUrl" :src="person.avatarUrl" alt="" />
+            <img v-if="avatarSrc" :src="avatarSrc" alt="" />
             <template v-else>{{ (person?.realName || '未绑定').slice(0, 1) }}</template>
           </span>
           <div class="profile-hero__info">
@@ -201,6 +543,17 @@ onMounted(load)
             </div>
             <p>{{ kindLabel }} · {{ person?.schoolName || '学校未登记' }}</p>
             <small>登录账号 {{ auth.user?.username || '—' }} · 档案编号 {{ person?.id || '—' }}</small>
+            <el-upload
+              v-if="canEdit"
+              class="avatar-upload"
+              :show-file-list="false"
+              accept="image/*"
+              :http-request="uploadAvatar"
+            >
+              <el-button link type="primary" size="small" :icon="Camera" :loading="avatarUploading">
+                更换头像
+              </el-button>
+            </el-upload>
           </div>
         </div>
 
@@ -240,7 +593,7 @@ onMounted(load)
           </div>
           <div v-if="person?.coachCategory" class="info-item">
             <span class="info-item__label">教练员类别</span>
-            <span class="info-item__value">{{ person.coachCategory }}</span>
+            <span class="info-item__value">{{ coachCategoryLabel(person.coachCategory) }}</span>
           </div>
         </div>
 
@@ -248,29 +601,21 @@ onMounted(load)
         <el-form v-else-if="canEdit" :model="form" label-position="top" class="profile-form">
           <p class="form-tip form-tip--top">
             <el-icon><Lock /></el-icon>
-            灰色字段为已登记信息，不可修改。
+            姓名、性别与出生日期变更后，已通过的档案会重新进入审核；学校归属走右侧迁移申请，手机号与身份证号请用下方对应入口。
           </p>
           <div class="form-grid">
-            <el-form-item label="真实姓名" :required="!isRegistered('realName')">
-              <div v-if="isRegistered('realName')" class="readonly-field">
-                {{ person?.realName || '未登记' }}
-              </div>
-              <el-input v-else v-model="form.realName" placeholder="与身份证保持一致" />
+            <el-form-item label="真实姓名" required>
+              <el-input v-model="form.realName" placeholder="与身份证保持一致" />
             </el-form-item>
             <el-form-item label="性别">
-              <div v-if="isRegistered('gender')" class="readonly-field">{{ genderLabel }}</div>
-              <el-select v-else v-model="form.gender" clearable placeholder="未填写" style="width: 100%">
+              <el-select v-model="form.gender" clearable placeholder="未填写" style="width: 100%">
                 <el-option label="男" value="MALE" />
                 <el-option label="女" value="FEMALE" />
                 <el-option label="未说明" value="UNSPECIFIED" />
               </el-select>
             </el-form-item>
             <el-form-item label="出生日期">
-              <div v-if="isRegistered('birthDate')" class="readonly-field">
-                {{ person?.birthDate || '未登记' }}
-              </div>
               <el-date-picker
-                v-else
                 v-model="form.birthDate"
                 type="date"
                 value-format="YYYY-MM-DD"
@@ -282,9 +627,7 @@ onMounted(load)
               <div class="readonly-field">{{ person?.schoolName || '未登记' }}</div>
             </el-form-item>
             <el-form-item label="学历">
-              <div v-if="isRegistered('education')" class="readonly-field">{{ educationDisplay }}</div>
               <el-select
-                v-else
                 v-model="form.education"
                 style="width: 100%"
                 clearable
@@ -295,6 +638,16 @@ onMounted(load)
               >
                 <el-option
                   v-for="option in educationOptions"
+                  :key="option.value"
+                  :label="option.label"
+                  :value="option.value"
+                />
+              </el-select>
+            </el-form-item>
+            <el-form-item v-if="isCoachPerson" label="教练员类别">
+              <el-select v-model="form.coachCategory" clearable placeholder="未填写" style="width: 100%">
+                <el-option
+                  v-for="option in coachCategoryOptions"
                   :key="option.value"
                   :label="option.label"
                   :value="option.value"
@@ -317,14 +670,26 @@ onMounted(load)
             <div v-if="person.maskedIdNumber">
               <span>身份证号</span>
               <strong>{{ person.maskedIdNumber }}</strong>
+              <el-button
+                link
+                type="primary"
+                size="small"
+                :disabled="!canEdit || correctionUnavailable"
+                @click="openIdCorrection"
+              >
+                申请更正
+              </el-button>
             </div>
             <div v-if="person.maskedStudentNumber">
               <span>学籍号</span>
               <strong>{{ person.maskedStudentNumber }}</strong>
             </div>
-            <div v-if="person.maskedPhone">
+            <div>
               <span>手机号</span>
-              <strong>{{ person.maskedPhone }}</strong>
+              <strong>{{ person.maskedPhone || '未填写' }}</strong>
+              <el-button link type="primary" size="small" :disabled="!canEdit" @click="openPhone">
+                修改
+              </el-button>
             </div>
           </template>
         </div>
@@ -333,24 +698,281 @@ onMounted(load)
       <aside class="profile-side">
         <div class="page-card side-card">
           <div class="side-card__head">
+            <el-icon class="side-card__icon" :size="19"><OfficeBuilding /></el-icon>
+            <h3>{{ transferTitle }}</h3>
+          </div>
+          <p class="side-card__text">
+            {{ transferDesc }}
+          </p>
+          <el-button
+            style="width: 100%; margin-top: 14px"
+            :disabled="!canEdit"
+            @click="openTransfer"
+          >
+            {{ transferActionLabel }}
+          </el-button>
+          <p v-if="pendingTransfer" class="transfer-tip">
+            已有待确认申请：{{ pendingTransfer.toSchoolName || '目标学校' }}
+          </p>
+          <div v-if="myTransfers.length" v-loading="transferLoading" class="transfer-list">
+            <div v-for="item in myTransfers" :key="item.id" class="transfer-item">
+              <div class="transfer-item__head">
+                <strong>{{ item.toSchoolName || '目标学校' }}</strong>
+                <el-tag :type="transferTagType(item.status)" size="small" effect="plain">
+                  {{ TRANSFER_STATUS_LABELS[item.status] }}
+                </el-tag>
+              </div>
+              <small>{{ (item.createdAt || '').slice(0, 10) }} · {{ item.reason }}</small>
+              <small v-if="item.reviewRemark" class="transfer-item__remark">
+                审核意见：{{ item.reviewRemark }}
+              </small>
+              <el-button
+                v-if="item.status === 'PENDING'"
+                link
+                type="danger"
+                size="small"
+                @click="cancelTransfer(item)"
+              >
+                撤回
+              </el-button>
+            </div>
+          </div>
+          <p v-else-if="transferUnavailable" class="transfer-tip">
+            转校申请功能待服务端开通。
+          </p>
+        </div>
+
+        <div class="page-card side-card">
+          <div class="side-card__head">
+            <el-icon class="side-card__icon" :size="19"><EditPen /></el-icon>
+            <h3>证件更正</h3>
+          </div>
+          <p class="side-card__text">
+            身份证号涉及报名资格与身份核验，本人不能直接修改；提交更正申请并附证明，审核通过后生效。
+          </p>
+          <el-button
+            style="width: 100%; margin-top: 14px"
+            :disabled="!canEdit || correctionUnavailable"
+            @click="openIdCorrection"
+          >
+            申请更正身份证号
+          </el-button>
+          <div v-if="myCorrections.length" v-loading="correctionLoading" class="transfer-list">
+            <div v-for="item in myCorrections" :key="item.id" class="transfer-item">
+              <div class="transfer-item__head">
+                <strong>{{ item.newValueMasked || '新身份证号' }}</strong>
+                <el-tag :type="correctionTagType(item.status)" size="small" effect="plain">
+                  {{ CORRECTION_STATUS_LABELS[item.status] }}
+                </el-tag>
+              </div>
+              <small>{{ (item.createdAt || '').slice(0, 10) }} · {{ item.reason }}</small>
+              <small v-if="item.reviewRemark" class="transfer-item__remark">
+                审核意见：{{ item.reviewRemark }}
+              </small>
+            </div>
+          </div>
+          <p v-else-if="correctionUnavailable" class="transfer-tip">
+            证件更正功能待服务端开通。
+          </p>
+        </div>
+
+        <div class="page-card side-card">
+          <div class="side-card__head">
             <el-icon class="side-card__icon" :size="19"><Collection /></el-icon>
-            <h3>履历材料</h3>
+            <h3>证明材料</h3>
           </div>
           <p class="side-card__text">
             本人可上传教练资质、运动员证书、学籍证明等材料，提交后由学校端或管理员审核。
           </p>
           <el-button style="width: 100%; margin-top: 14px" @click="router.push('/console/materials')">
-            维护履历材料
+            维护证明材料
           </el-button>
         </div>
       </aside>
     </div>
+
+    <el-dialog v-model="transferVisible" :title="transferActionLabel" width="540px">
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        title="跨校迁移：档案与账号一起迁"
+        description="提交后需目标学校确认。确认后人员档案、证明材料与登录账号迁入新学校，原球队关系退出，档案重新审核。"
+      />
+      <el-form label-position="top" style="margin-top: 16px">
+        <el-form-item label="当前学校">
+          <div class="readonly-field">{{ person?.schoolName || '未登记' }}</div>
+        </el-form-item>
+        <el-form-item label="目标学校" required>
+          <el-select
+            v-model="transferForm.targetSchoolOrgId"
+            filterable
+            placeholder="选择系统内学校"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="option in targetSchools"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
+            />
+          </el-select>
+          <p v-if="!targetSchools.length" class="form-tip">
+            暂无可选目标学校：学校列表需返回组织 ID（orgId）后才能提交迁移。
+          </p>
+        </el-form-item>
+        <el-form-item :label="transferReasonLabel" required>
+          <el-input
+            v-model="transferForm.reason"
+            type="textarea"
+            :rows="4"
+            maxlength="200"
+            show-word-limit
+            :placeholder="transferReasonPlaceholder"
+          />
+        </el-form-item>
+      </el-form>
+      <el-alert
+        type="warning"
+        :closable="false"
+        show-icon
+        title="证明文件"
+        description="如需要，请先在「证明材料」上传学籍/录取通知或教练员聘用证明，便于目标学校核实。"
+      />
+      <template #footer>
+        <el-button @click="transferVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="transferSaving"
+          :disabled="!targetSchools.length"
+          @click="submitTransfer"
+        >
+          提交申请
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="phoneVisible" title="修改手机号" width="460px">
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        title="需短信验证"
+        description="手机号用于登录与审核通知，修改前需通过短信验证码确认，验证后立即生效。"
+      />
+      <el-form label-position="top" style="margin-top: 16px">
+        <el-form-item label="新手机号" required>
+          <el-input v-model="phoneForm.phone" maxlength="11" placeholder="请输入 11 位手机号" />
+        </el-form-item>
+        <el-form-item label="短信验证码" required>
+          <div class="code-row">
+            <el-input v-model="phoneForm.code" maxlength="8" placeholder="请输入验证码" />
+            <el-button :loading="phoneSending" @click="sendPhoneCode">
+              {{ phoneCodeSent ? '重新发送' : '发送验证码' }}
+            </el-button>
+          </div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="phoneVisible = false">取消</el-button>
+        <el-button type="primary" :loading="phoneSaving" @click="submitPhone">确认修改</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="idVisible" title="申请更正身份证号" width="520px">
+      <el-alert
+        type="warning"
+        :closable="false"
+        show-icon
+        title="审核通过后生效"
+        description="身份证号与报名资格、年龄组核验绑定，不能直接修改。请在「证明材料」上传证件照片或更正证明，提交后由审核端确认。"
+      />
+      <el-form label-position="top" style="margin-top: 16px">
+        <el-form-item label="当前身份证号">
+          <div class="readonly-field">{{ person?.maskedIdNumber || '未登记' }}</div>
+        </el-form-item>
+        <el-form-item label="新身份证号" required>
+          <el-input v-model="idForm.newIdNumber" maxlength="18" placeholder="请输入正确的 18 位身份证号" />
+        </el-form-item>
+        <el-form-item label="更正原因" required>
+          <el-input
+            v-model="idForm.reason"
+            type="textarea"
+            :rows="3"
+            maxlength="200"
+            show-word-limit
+            placeholder="说明更正原因，如登记错误、证件变更等"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="idVisible = false">取消</el-button>
+        <el-button type="primary" :loading="idSaving" @click="submitIdCorrection">提交申请</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <style scoped>
 .state-alert {
   margin-bottom: 16px;
+}
+
+.avatar-upload {
+  margin-top: 4px;
+}
+
+.code-row {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+
+.code-row :deep(.el-button) {
+  flex: none;
+}
+
+.transfer-tip {
+  margin-top: 10px;
+  font-size: 11.5px;
+  color: var(--ink-500);
+}
+
+.transfer-list {
+  margin-top: 12px;
+  display: grid;
+  gap: 10px;
+}
+
+.transfer-item {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2, #fafbfc);
+}
+
+.transfer-item__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.transfer-item__head strong {
+  font-size: 12.5px;
+  color: var(--ink-700);
+}
+
+.transfer-item small {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--ink-500);
+  word-break: break-all;
+}
+
+.transfer-item__remark {
+  color: var(--ink-400);
 }
 
 .profile-grid {

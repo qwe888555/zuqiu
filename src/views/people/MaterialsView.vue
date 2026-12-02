@@ -60,7 +60,7 @@ const materialTypes = computed(() => {
   return options.filter((item, index) => options.findIndex((other) => other.value === item.value) === index)
 })
 
-const pageDescription = '维护本人履历材料，用于资格审查与遴选；提交后由学校端或管理员审核。'
+const pageDescription = '维护本人证明材料，用于资格审查、升学与遴选；提交后由学校端或管理员审核。'
 
 const filteredRows = computed(() =>
   filterStatus.value ? rows.value.filter((row) => row.reviewStatus === filterStatus.value) : rows.value,
@@ -168,7 +168,7 @@ onMounted(load)
 <template>
   <div class="page">
     <PageHeader
-      title="履历材料"
+      title="证明材料"
       :description="pageDescription"
     >
       <template #actions>
@@ -191,7 +191,7 @@ onMounted(load)
       :closable="false"
       show-icon
       title="当前账号未绑定人员档案"
-      description="请联系组委会管理员将账号与人员档案绑定后，再查看履历材料。"
+      description="请联系组委会管理员将账号与人员档案绑定后，再查看证明材料。"
     />
     <el-alert
       v-else-if="restricted"
@@ -199,12 +199,12 @@ onMounted(load)
       type="info"
       :closable="false"
       show-icon
-      title="履历材料数据范围未开放"
-      description="当前账号暂无法读取本人履历材料，请联系组委会管理员核对人员档案绑定与数据范围。"
+      title="证明材料数据范围未开放"
+      description="当前账号暂无法读取本人证明材料，请联系组委会管理员核对人员档案绑定与数据范围。"
     />
 
     <div class="stat-grid">
-      <StatCard label="材料总数" :value="total" hint="个人履历材料" :icon="Document" tone="green" />
+      <StatCard label="材料总数" :value="total" hint="个人证明材料" :icon="Document" tone="green" />
       <StatCard label="已通过" :value="approvedCount" hint="可用于遴选" :icon="Document" tone="lime" />
       <StatCard label="待审核" :value="pendingCount" hint="等待审核处理" :icon="Document" tone="amber" />
       <StatCard label="已驳回" :value="rejectedCount" hint="需重新提交" :icon="Document" tone="blue" />
@@ -252,13 +252,13 @@ onMounted(load)
             ? '绑定人员档案后即可查看材料'
             : restricted
               ? '材料数据范围暂未开放'
-              : '暂无履历材料'
+              : '暂无证明材料'
         "
         :image-size="80"
       />
     </section>
 
-    <el-dialog v-model="dialogVisible" title="上传履历材料" width="560px">
+    <el-dialog v-model="dialogVisible" title="上传证明材料" width="560px">
       <el-form :model="form" label-position="top">
         <el-form-item label="材料类型" required>
           <el-select v-model="form.materialType" style="width: 100%">

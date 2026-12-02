@@ -377,7 +377,7 @@ async function handleCommand(command: string) {
       :closable="false"
       show-icon
       title="当前账号未绑定人员档案"
-      description="个人资料与履历材料都按人员档案读取，请联系管理员在「参赛账号」中完成绑定。"
+      description="个人资料与证明材料都按人员档案读取，请联系管理员在「参赛账号」中完成绑定。"
     />
     <p class="account-info__tip">
       账号本身只保存登录名、角色与机构；姓名、性别、出生日期、学历等身份信息来自人员档案。

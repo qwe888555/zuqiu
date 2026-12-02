@@ -88,7 +88,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       { code: 'team.manage', label: '管理本队', description: '维护球队资料、球员与教练团队' },
       { code: 'team.view.all', label: '查看全部球队', description: '管理员按市州、组别查看参赛球队' },
       { code: 'person.self', label: '维护个人资料', description: '运动员/教练员完善并确认身份信息' },
-      { code: 'material.self', label: '维护履历材料', description: '上传、查看本人履历材料' },
+      { code: 'material.self', label: '维护证明材料', description: '上传、查看本人证明材料' },
     ],
   },
   {
@@ -239,8 +239,8 @@ export const ROLE_DESCRIPTIONS: Record<RoleCode, string> = {
   UNIVERSITY: '学校端。以学校为报送主体，统筹本校及分校区球队完成报名、名单与材料报送。',
   CITY: '市州审核端。本市学校报名初审、统计与导出，不代报；数据范围限本市。',
   PROVINCE_REVIEWER: '省级审核端。全部报名终审、赛事配置、比赛与成绩发布、账号与内容运营；遴选评分由管理员完成。',
-  ATHLETE: '运动员端。维护个人档案、履历材料、所属队伍，查看本人公示。',
-  COACH: '教练员端。维护个人档案与履历材料，查看所属队伍与本人公示。',
+  ATHLETE: '运动员端。维护个人档案、证明材料、所属队伍，查看本人公示。',
+  COACH: '教练员端。维护个人档案与证明材料，查看所属队伍与本人公示。',
   ADMIN: '系统管理员。账号授权、组织字典、CMS、遴选与全部业务数据。',
   MATCH_RECORDER: '赛事记录员。编排对阵、录入赛况与图文直播、现场身份核验。',
 }

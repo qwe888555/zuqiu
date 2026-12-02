@@ -51,7 +51,7 @@ export function useMessageLink() {
           return { label: '前往球队材料', path: '/console/team/profile?tab=materials' }
         }
         if (auth.hasRole(['ATHLETE', 'COACH'])) {
-          return { label: '前往履历材料', path: '/console/materials' }
+          return { label: '前往证明材料', path: '/console/materials' }
         }
         return null
 

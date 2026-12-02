@@ -66,7 +66,7 @@ export const DEMO_ACCOUNTS: DemoAccount[] = [
     orgId: 'org_school_cd_syxx',
     orgName: '成都市实验小学',
     personId: 'person_ath_001',
-    description: '运动员端：个人档案、履历材料与所属队伍',
+    description: '运动员端：个人档案、证明材料与所属队伍',
   },
   {
     username: 'coach',

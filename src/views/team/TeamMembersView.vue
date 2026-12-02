@@ -284,9 +284,41 @@ function choose(person: Person) {
   selected.value = person
 }
 
+/**
+ * 同名球员二次确认：检索结果中存在同名时，要求输入所选球员的身份证后四位，
+ * 避免教练/球队在同一学校重名名单中选错人。
+ */
+async function confirmSameName(person: Person): Promise<boolean> {
+  const sameName = candidates.value.filter(
+    (item) => item.id !== person.id && item.realName === person.realName,
+  )
+  if (!sameName.length) return true
+  const last4 = (person.maskedIdNumber || '').replace(/\D/g, '').slice(-4)
+  try {
+    const { value } = await ElMessageBox.prompt(
+      `人员库中有 ${sameName.length + 1} 位同名球员「${person.realName}」，请输入所选球员身份证号后四位确认。`,
+      '同名球员确认',
+      {
+        inputPattern: /^\d{4}$/,
+        inputErrorMessage: '请输入 4 位数字',
+        confirmButtonText: '确认',
+        cancelButtonText: '取消',
+      },
+    )
+    if (last4 && value.trim() !== last4) {
+      ElMessage.warning('身份证后四位与该球员不匹配，请重新选择')
+      return false
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
 async function addMember() {
   if (!teamId.value) return
   if (!selected.value) return ElMessage.warning('请先搜索并选择球员')
+  if (!(await confirmSameName(selected.value))) return
   adding.value = true
   try {
     await teamApi.addMember(teamId.value, {
