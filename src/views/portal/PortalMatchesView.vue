@@ -26,6 +26,8 @@ const pageSize = 12
 const status = ref('')
 const date = ref('')
 const groupName = ref('')
+const cityName = ref('')
+const schoolName = ref('')
 const keyword = ref('')
 
 type ViewMode = 'list' | 'calendar'
@@ -47,6 +49,14 @@ const keywordScoped = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
   return allItems.value.filter((match) => {
     if (groupName.value && match.groupName !== groupName.value) return false
+    if (cityName.value) {
+      const cities = [match.homeTeamCity, match.awayTeamCity]
+      if (!cities.includes(cityName.value)) return false
+    }
+    if (schoolName.value) {
+      const schools = [match.homeTeamSchool, match.awayTeamSchool]
+      if (!schools.includes(schoolName.value)) return false
+    }
     if (kw) {
       const haystack = `${match.homeTeamName || ''} ${match.awayTeamName || ''} ${match.venue || ''} ${match.groupName || ''}`
       if (!haystack.toLowerCase().includes(kw)) return false
@@ -83,6 +93,36 @@ const groups = computed(() => {
   const map = new Set(allItems.value.map((m) => m.groupName).filter(Boolean) as string[])
   return Array.from(map)
 })
+
+/** 市州选项来自当前赛事对阵双方；旧后端不返回该字段时列表为空，下拉自然隐藏为“全部”。 */
+const cities = computed(() => {
+  const set = new Set<string>()
+  for (const match of allItems.value) {
+    if (match.homeTeamCity) set.add(match.homeTeamCity)
+    if (match.awayTeamCity) set.add(match.awayTeamCity)
+  }
+  return Array.from(set).sort((a, b) => a.localeCompare(b, 'zh-CN'))
+})
+
+const schools = computed(() => {
+  const set = new Set<string>()
+  for (const match of allItems.value) {
+    if (cityName.value) {
+      if (match.homeTeamCity === cityName.value && match.homeTeamSchool) set.add(match.homeTeamSchool)
+      if (match.awayTeamCity === cityName.value && match.awayTeamSchool) set.add(match.awayTeamSchool)
+    } else {
+      if (match.homeTeamSchool) set.add(match.homeTeamSchool)
+      if (match.awayTeamSchool) set.add(match.awayTeamSchool)
+    }
+  }
+  return Array.from(set).sort((a, b) => a.localeCompare(b, 'zh-CN'))
+})
+
+/** 切换市州后清掉不再属于该市州的学校，避免出现“成都 + 绵阳学校”这类空结果。 */
+function changeCity() {
+  if (schoolName.value && !schools.value.includes(schoolName.value)) schoolName.value = ''
+  page.value = 1
+}
 
 const todayCount = computed(
   () =>
@@ -229,6 +269,8 @@ async function changeEvent() {
   status.value = ''
   date.value = ''
   groupName.value = ''
+  cityName.value = ''
+  schoolName.value = ''
   keyword.value = ''
   page.value = 1
   selectedDay.value = ''
@@ -265,6 +307,8 @@ function resetFilters() {
   status.value = ''
   date.value = ''
   groupName.value = ''
+  cityName.value = ''
+  schoolName.value = ''
   keyword.value = ''
   page.value = 1
 }
@@ -387,6 +431,28 @@ useVisiblePolling(refreshSilently, 30_000)
             class="date-picker"
             @change="page = 1"
           />
+          <el-select
+            v-model="cityName"
+            size="large"
+            placeholder="全部市州"
+            clearable
+            filterable
+            class="city-select"
+            @change="changeCity"
+          >
+            <el-option v-for="city in cities" :key="city" :label="city" :value="city" />
+          </el-select>
+          <el-select
+            v-model="schoolName"
+            size="large"
+            placeholder="全部学校"
+            clearable
+            filterable
+            class="school-select"
+            @change="page = 1"
+          >
+            <el-option v-for="school in schools" :key="school" :label="school" :value="school" />
+          </el-select>
           <el-select
             v-model="groupName"
             size="large"
@@ -752,6 +818,11 @@ useVisiblePolling(refreshSilently, 30_000)
 
 .date-picker {
   width: 170px;
+}
+
+.city-select,
+.school-select {
+  width: 150px;
 }
 
 .event-select {

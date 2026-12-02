@@ -674,6 +674,10 @@ function clearRosterPhoto() {
 
 async function savePlayerEdit() {
   if (!editingRoster.value) return
+  // 球员照片是人脸比对的底片，报名提交前必须齐全。
+  if (!rosterPhotoFile.value && (!editingRoster.value.photoFileId || rosterPhotoRemoved.value)) {
+    return ElMessage.warning('请上传球员照片，未上传照片将无法通过报名预检')
+  }
   savingPlayer.value = true
   try {
     let photoFileId = editingRoster.value.photoFileId || ''
@@ -1504,7 +1508,7 @@ onMounted(load)
             <el-input v-model="rosterEditForm.position" placeholder="如：前锋" />
           </el-form-item>
         </div>
-        <el-form-item label="球员照片（可选）">
+        <el-form-item label="球员照片" required>
           <div class="roster-photo-editor">
             <span v-loading="rosterPhotoLoading" class="roster-photo-editor__preview">
               <img v-if="rosterPhotoPreview" :src="rosterPhotoPreview" alt="" />
@@ -1534,7 +1538,7 @@ onMounted(load)
               </el-button>
             </div>
             <p class="player-form__hint">
-              JPG / PNG，不超过 10 MB。逐人上传不依赖身份证号，未办理身份证的学生可直接使用。
+              JPG / PNG，不超过 10 MB。报名提交前每名球员都必须有照片，否则无法进行人脸比对。逐人上传不依赖身份证号，未办理身份证的学生也可直接使用。
             </p>
           </div>
         </el-form-item>
