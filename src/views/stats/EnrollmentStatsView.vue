@@ -118,6 +118,10 @@ const totalAthletes = computed(() => rows.value.reduce((sum, row) => sum + row.a
 const totalPending = computed(() => rows.value.reduce((sum, row) => sum + (row.pendingCount || 0), 0))
 const totalApproved = computed(() => rows.value.reduce((sum, row) => sum + (row.approvedCount || 0), 0))
 const totalRejected = computed(() => rows.value.reduce((sum, row) => sum + (row.rejectedCount || 0), 0))
+/** 进度卡显式标注统计范围：本页只统计当前选中赛事，与工作台“全部赛事”口径不同。 */
+const currentEventName = computed(
+  () => events.value.find((event) => event.id === eventId.value)?.name || '未选择赛事',
+)
 
 /**
  * 审核进度按报名单统计，而不是按球队：同校同队可报多个组别，
@@ -570,6 +574,7 @@ onMounted(refresh)
 
       <aside class="page-card progress-card">
         <div class="section-title">审核进度 <small>按报名单统计</small></div>
+        <p class="progress-scope">统计范围：{{ currentEventName }}</p>
         <div class="donut-wrap">
           <div
             class="donut"
@@ -836,6 +841,13 @@ onMounted(refresh)
   display: grid;
   place-items: center;
   padding: 22px 0 18px;
+}
+
+.progress-scope {
+  margin: -6px 0 10px;
+  font-size: 12px;
+  color: var(--ink-500);
+  text-align: center;
 }
 
 .donut {

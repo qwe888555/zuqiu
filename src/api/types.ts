@@ -835,6 +835,11 @@ export interface PublicMatch {
   awayTeamId?: string
   homeTeamName?: string
   awayTeamName?: string
+  /** 球队所属市州/学校：新后端公开接口返回，用于门户按地区筛选。 */
+  homeTeamCity?: string
+  awayTeamCity?: string
+  homeTeamSchool?: string
+  awayTeamSchool?: string
   kickoffAt?: string
   venue?: string
   /** 比赛阶段（如“半决赛”），公开接口返回时展示。 */

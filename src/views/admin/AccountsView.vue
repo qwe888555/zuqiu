@@ -151,6 +151,7 @@ const personLoading = ref(false)
 const form = reactive({
   username: '',
   displayName: '',
+  password: '',
   roles: ['TEAM'] as RoleCode[],
   orgId: '',
   teamIds: [] as string[],
@@ -363,6 +364,7 @@ function openCreate() {
   Object.assign(form, {
     username: '',
     displayName: '',
+    password: '',
     roles: [defaultRole()],
     // 非管理员只能在本机构建号，机构由后端数据范围兜底。
     orgId: auth.isAdmin ? '' : ownOrgId.value,
@@ -380,6 +382,7 @@ function openEdit(row: Account) {
   Object.assign(form, {
     username: row.username,
     displayName: row.displayName,
+    password: '',
     roles: [...row.roles],
     orgId: row.orgId || '',
     teamIds: [...(row.teamIds || [])],
@@ -407,6 +410,9 @@ function accountPayload(row: Account) {
 async function save() {
   if (!form.username.trim()) return ElMessage.warning('请填写登录账号')
   if (!form.displayName.trim()) return ElMessage.warning('请填写账号名称')
+  if (!editingId.value && form.password.length < 8) {
+    return ElMessage.warning('请设置不少于 8 位的初始密码，否则该账号无法登录')
+  }
   if (!form.roles.length) return ElMessage.warning('请至少选择一个角色')
   if (form.roles.some((role) => !grantableRoles.value.has(role))) {
     return ElMessage.warning('无权授予所选角色')
@@ -449,13 +455,14 @@ async function save() {
       await accountApi.create({
         username: form.username,
         displayName: form.displayName,
+        password: form.password,
         roles: [...form.roles],
         orgId: form.orgId,
         teamIds: [...form.teamIds],
         personId: form.personId || undefined,
         enabled: form.enabled,
       })
-      ElMessage.success('账号已创建，初始密码为登录账号，首次登录需修改')
+      ElMessage.success('账号已创建，请把初始密码告知使用人，首次登录需修改')
     }
     dialogVisible.value = false
     await load()
@@ -922,6 +929,17 @@ onMounted(() => {
             <el-input v-model="form.displayName" placeholder="如：成都七中领队" />
           </el-form-item>
         </div>
+        <el-form-item v-if="!editingId" label="初始密码" required>
+          <el-input
+            v-model="form.password"
+            type="password"
+            show-password
+            placeholder="不少于 8 位，首次登录后需修改"
+          />
+          <p class="field-hint">
+            登录页要求密码不少于 8 位，请在这里直接设置；账号名过短时不再把账号名当初始密码。
+          </p>
+        </el-form-item>
         <el-form-item label="角色权限" required>
           <el-checkbox-group v-model="form.roles">
             <el-checkbox
