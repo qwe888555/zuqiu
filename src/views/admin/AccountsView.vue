@@ -156,6 +156,9 @@ const form = reactive({
   orgId: '',
   teamIds: [] as string[],
   personId: '',
+  /** 绑定人员时的身份校验：身份证后四位或手机号任一匹配档案。 */
+  verifyIdCardLast4: '',
+  verifyPhone: '',
   enabled: true,
 })
 
@@ -224,6 +227,10 @@ const personKindMismatch = computed(() => {
   if (!person || !required.length) return false
   return !required.some((role) => person.kinds.includes(role as 'ATHLETE' | 'COACH'))
 })
+/** 只有新增绑定/换绑人员才需要身份校验；编辑其他字段不重复要求。 */
+const needIdentityProof = computed(
+  () => Boolean(form.personId) && form.personId !== (editingRow.value?.personId || ''),
+)
 const selectedFormPersonMeta = computed(() => {
   const person = selectedFormPerson.value
   if (!person) return ''
@@ -370,6 +377,8 @@ function openCreate() {
     orgId: auth.isAdmin ? '' : ownOrgId.value,
     teamIds: [],
     personId: '',
+    verifyIdCardLast4: '',
+    verifyPhone: '',
     enabled: true,
   })
   dialogVisible.value = true
@@ -387,6 +396,8 @@ function openEdit(row: Account) {
     orgId: row.orgId || '',
     teamIds: [...(row.teamIds || [])],
     personId: row.personId || '',
+    verifyIdCardLast4: '',
+    verifyPhone: '',
     enabled: row.enabled,
   })
   void ensurePersonOption(row.personId)
@@ -426,6 +437,9 @@ async function save() {
   if (personKindMismatch.value) {
     return ElMessage.warning('所选人员档案的身份类型与账号角色不一致，请改选运动员或教练员档案')
   }
+  if (needIdentityProof.value && !form.verifyIdCardLast4.trim() && !form.verifyPhone.trim()) {
+    return ElMessage.warning('绑定人员需填写身份证后四位或手机号，确认不是绑错人')
+  }
   if (!auth.isAdmin && !form.orgId) form.orgId = ownOrgId.value
   if (!form.orgId) {
     return ElMessage.warning(auth.isAdmin ? '请选择所属机构' : '当前账号未绑定机构，无法建号')
@@ -448,6 +462,12 @@ async function save() {
         orgId: form.orgId,
         teamIds: [...form.teamIds],
         personId: form.personId || undefined,
+        ...(needIdentityProof.value
+          ? {
+              verifyIdCardLast4: form.verifyIdCardLast4.trim(),
+              verifyPhone: form.verifyPhone.trim(),
+            }
+          : {}),
         enabled: form.enabled,
       })
       ElMessage.success('账号已更新')
@@ -460,6 +480,12 @@ async function save() {
         orgId: form.orgId,
         teamIds: [...form.teamIds],
         personId: form.personId || undefined,
+        ...(needIdentityProof.value
+          ? {
+              verifyIdCardLast4: form.verifyIdCardLast4.trim(),
+              verifyPhone: form.verifyPhone.trim(),
+            }
+          : {}),
         enabled: form.enabled,
       })
       ElMessage.success('账号已创建，请把初始密码告知使用人，首次登录需修改')
@@ -1012,6 +1038,23 @@ onMounted(() => {
           </div>
           <p>{{ selectedFormPersonMeta }}</p>
         </div>
+        <template v-if="needIdentityProof">
+          <el-form-item label="身份证后四位">
+            <el-input
+              v-model="form.verifyIdCardLast4"
+              maxlength="4"
+              placeholder="与档案身份证后四位一致；或改填手机号"
+            />
+          </el-form-item>
+          <el-form-item label="手机号">
+            <el-input
+              v-model="form.verifyPhone"
+              maxlength="11"
+              placeholder="档案登记手机号（11 位），与后四位二选一"
+            />
+          </el-form-item>
+          <p class="field-hint">绑定/换绑人员时至少填写一项，用于确认不是绑错人。</p>
+        </template>
         <p v-else-if="playerRoleSelection.length" class="field-hint person-required">
           账号本身不保存姓名、性别、学历等身份信息，个人资料页只读取这里绑定的人员档案。
           <router-link v-if="canOpenPeople" to="/console/admin/people">先到人员管理建档</router-link>
