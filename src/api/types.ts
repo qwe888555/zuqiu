@@ -212,6 +212,21 @@ export interface CorrectionRequest {
   version: number
 }
 
+export interface PersonChangeEntry {
+  field: string
+  old?: string | null
+  new?: string | null
+}
+
+export interface PersonChangeLog {
+  id: string
+  personId: string
+  changeType: string
+  fieldChanges: PersonChangeEntry[]
+  reason?: string
+  createdAt?: string
+}
+
 export interface DictType {
   id: string
   code: string

@@ -95,6 +95,13 @@ export const MENU_SECTIONS: MenuSection[] = [
         roles: REVIEWERS,
         badge: '审核',
       },
+      {
+        key: 'review-corrections',
+        title: '证件更正审核',
+        path: '/console/review/corrections',
+        icon: Key,
+        roles: REVIEWERS,
+      },
     ],
   },
   {

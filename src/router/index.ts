@@ -70,6 +70,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '转入申请', roles: ['UNIVERSITY', 'ADMIN'] },
       },
       {
+        path: 'review/corrections',
+        name: 'review-corrections',
+        component: () => import('../views/review/CorrectionRequestsView.vue'),
+        meta: { title: '证件更正审核', roles: ['CITY', 'PROVINCE_REVIEWER', 'ADMIN'] },
+      },
+      {
         path: 'forbidden',
         name: 'forbidden',
         component: () => import('../views/console/ForbiddenView.vue'),

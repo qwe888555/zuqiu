@@ -34,6 +34,7 @@ import type {
   Organization,
   PageResult,
   Person,
+  PersonChangeLog,
   PolicyAnswer,
   PortalResource,
   PrecheckResult,
@@ -315,6 +316,9 @@ export const personApi = {
   /** 人员档案审核；市州/省级/管理员可调用，REJECT 时必须提供 reason。 */
   review: (id: string, data: { decision: 'APPROVE' | 'REJECT'; reason?: string; version: number }) =>
     http.post<Person>(`/people/${id}/review`, data),
+  /** 人员变更记录：审核详情与本人查看档案改了什么。 */
+  changes: (id: string, options?: RequestOptions) =>
+    http.get<PersonChangeLog[]>(`/people/${id}/changes`, undefined, options),
 }
 
 /**
@@ -347,6 +351,10 @@ export const correctionApi = {
     http.post<CorrectionRequest>('/people/correction-requests', data),
   list: (params: Query, options?: RequestOptions) =>
     http.get<PageResult<CorrectionRequest>>('/people/correction-requests', params, options),
+  approve: (id: string, remark?: string) =>
+    http.post<CorrectionRequest>(`/people/correction-requests/${id}/approve`, { remark }),
+  reject: (id: string, remark: string) =>
+    http.post<CorrectionRequest>(`/people/correction-requests/${id}/reject`, { remark }),
 }
 
 export const materialApi = {

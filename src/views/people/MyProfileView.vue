@@ -3,8 +3,15 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, type UploadRequestOptions } from 'element-plus'
 import { Camera, Collection, EditPen, Lock, OfficeBuilding, Refresh } from '@element-plus/icons-vue'
-import { correctionApi, fileApi, meApi, schoolApi, transferApi } from '../../api'
-import type { CorrectionRequest, CorrectionStatus, Person, TransferRequest, TransferRequestType } from '../../api/types'
+import { correctionApi, fileApi, meApi, personApi, schoolApi, transferApi } from '../../api'
+import type {
+  CorrectionRequest,
+  CorrectionStatus,
+  Person,
+  PersonChangeLog,
+  TransferRequest,
+  TransferRequestType,
+} from '../../api/types'
 import { COACH_CATEGORY_LABELS, educationLabel, educationOptionsFor } from '../../config/labels'
 import { isBirthDateMatchIdCard, isValidIdCard } from '../../utils/idCard'
 import { useAuthStore } from '../../stores/auth'
@@ -89,6 +96,7 @@ async function load() {
     profileState.value = 'ready'
     fillForm(result)
     void refreshAvatar()
+    void loadChanges()
   } catch (error) {
     person.value = null
     profileState.value = httpStatusOf(error) === 404 ? 'unbound' : 'error'
@@ -441,6 +449,8 @@ const myCorrections = ref<CorrectionRequest[]>([])
 const correctionLoading = ref(false)
 /** 接口未上线时置灰入口，避免反复点出报错。 */
 const correctionUnavailable = ref(false)
+const myChanges = ref<PersonChangeLog[]>([])
+const changeLoading = ref(false)
 const CORRECTION_STATUS_LABELS: Record<CorrectionStatus, string> = {
   PENDING: '待审核',
   APPROVED: '已通过',
@@ -451,6 +461,45 @@ function correctionTagType(status: CorrectionStatus) {
   if (status === 'APPROVED') return 'success'
   if (status === 'REJECTED') return 'danger'
   return 'warning'
+}
+
+const CHANGE_TYPE_LABELS: Record<string, string> = {
+  CREATE: '建档',
+  UPDATE: '资料更新',
+  AUDIT: '审核',
+}
+
+const FIELD_LABELS: Record<string, string> = {
+  realName: '姓名',
+  gender: '性别',
+  birthDate: '出生日期',
+  education: '学历',
+  phoneMasked: '手机号',
+  photoFileId: '头像',
+  audit_status: '审核状态',
+  idCardMasked: '身份证号',
+}
+
+function fieldLabel(field: string) {
+  return FIELD_LABELS[field] || field
+}
+
+function formatChangeEntry(entry: PersonChangeLog['fieldChanges'][number]) {
+  const oldText = entry.old === null || entry.old === undefined || entry.old === '' ? '空' : String(entry.old)
+  const newText = entry.new === null || entry.new === undefined || entry.new === '' ? '空' : String(entry.new)
+  return `${fieldLabel(entry.field)}：${oldText} → ${newText}`
+}
+
+async function loadChanges() {
+  if (!person.value) return
+  changeLoading.value = true
+  try {
+    myChanges.value = await personApi.changes(person.value.id, { silentError: true })
+  } catch {
+    myChanges.value = []
+  } finally {
+    changeLoading.value = false
+  }
 }
 
 async function loadCorrections() {
@@ -793,6 +842,29 @@ onMounted(() => {
           <p v-else-if="correctionUnavailable" class="transfer-tip">
             证件更正功能待服务端开通。
           </p>
+        </div>
+
+        <div class="page-card side-card">
+          <div class="side-card__head">
+            <el-icon class="side-card__icon" :size="19"><Collection /></el-icon>
+            <h3>变更记录</h3>
+          </div>
+          <p class="side-card__text">
+            档案姓名、性别、出生日期、手机号、头像与审核状态的修改都会留痕，可在此查看历史变更。
+          </p>
+          <div v-if="myChanges.length" v-loading="changeLoading" class="transfer-list">
+            <div v-for="item in myChanges" :key="item.id" class="transfer-item">
+              <div class="transfer-item__head">
+                <strong>{{ CHANGE_TYPE_LABELS[item.changeType] || item.changeType }}</strong>
+                <small>{{ (item.createdAt || '').slice(0, 10) }}</small>
+              </div>
+              <small v-for="entry in item.fieldChanges" :key="entry.field" class="transfer-item__remark">
+                {{ formatChangeEntry(entry) }}
+              </small>
+              <small v-if="item.reason" class="transfer-item__remark">原因：{{ item.reason }}</small>
+            </div>
+          </div>
+          <p v-else-if="!changeLoading" class="transfer-tip">暂无变更记录。</p>
         </div>
 
         <div class="page-card side-card">
