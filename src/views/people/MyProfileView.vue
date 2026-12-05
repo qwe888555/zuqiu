@@ -5,6 +5,8 @@ import { ElMessage, ElMessageBox, type UploadRequestOptions } from 'element-plus
 import { Camera, Collection, EditPen, Lock, OfficeBuilding, Refresh } from '@element-plus/icons-vue'
 import { correctionApi, fileApi, meApi, personApi, schoolApi, transferApi } from '../../api'
 import type {
+  CorrectionApplyPayload,
+  CorrectionField,
   CorrectionRequest,
   CorrectionStatus,
   Person,
@@ -444,7 +446,17 @@ async function submitPhone() {
 // ---------------------------------------------------------------- 身份证号更正申请
 const idVisible = ref(false)
 const idSaving = ref(false)
-const idForm = reactive({ newIdNumber: '', reason: '' })
+const idForm = reactive({
+  field: 'ID_NUMBER' as CorrectionField,
+  newIdNumber: '',
+  newName: '',
+  education: '',
+  phone: '',
+  phoneCode: '',
+  reason: '',
+})
+const corrPhoneSending = ref(false)
+const corrCodeSent = ref(false)
 const myCorrections = ref<CorrectionRequest[]>([])
 const correctionLoading = ref(false)
 /** 接口未上线时置灰入口，避免反复点出报错。 */
@@ -455,6 +467,21 @@ const CORRECTION_STATUS_LABELS: Record<CorrectionStatus, string> = {
   PENDING: '待审核',
   APPROVED: '已通过',
   REJECTED: '已驳回',
+}
+
+const CORRECTION_FIELD_LABELS: Record<CorrectionField, string> = {
+  ID_NUMBER: '身份证号',
+  REAL_NAME: '姓名',
+  EDUCATION: '学历',
+  PHONE: '手机号',
+}
+
+const CORRECTION_FIELD_OPTIONS = (Object.keys(CORRECTION_FIELD_LABELS) as CorrectionField[]).map(
+  (value) => ({ value, label: CORRECTION_FIELD_LABELS[value] }),
+)
+
+function correctionFieldLabel(field: CorrectionField) {
+  return CORRECTION_FIELD_LABELS[field] || field
 }
 
 function correctionTagType(status: CorrectionStatus) {
@@ -521,33 +548,80 @@ async function loadCorrections() {
   }
 }
 
+function onCorrFieldChange() {
+  idForm.phone = ''
+  idForm.phoneCode = ''
+  corrCodeSent.value = false
+}
+
 function openIdCorrection() {
+  idForm.field = 'ID_NUMBER'
   idForm.newIdNumber = ''
+  idForm.newName = ''
+  idForm.education = ''
+  idForm.phone = ''
+  idForm.phoneCode = ''
   idForm.reason = ''
+  corrCodeSent.value = false
   idVisible.value = true
 }
 
-async function submitIdCorrection() {
-  const newIdNumber = idForm.newIdNumber.trim().toUpperCase()
-  if (!isValidIdCard(newIdNumber)) return ElMessage.warning('请填写正确的 18 位身份证号')
-  if (person.value?.birthDate && !isBirthDateMatchIdCard(person.value.birthDate, newIdNumber)) {
-    return ElMessage.warning('新身份证号生日与档案出生日期不一致，请先更正出生日期或核对号码')
+async function sendCorrPhoneCode() {
+  const phone = idForm.phone.trim()
+  if (!/^1[3-9]\d{9}$/.test(phone)) return ElMessage.warning('请填写正确的 11 位手机号')
+  corrPhoneSending.value = true
+  try {
+    await meApi.sendPhoneCode(phone)
+    corrCodeSent.value = true
+    ElMessage.success('验证码已发送，请注意查收')
+  } catch (error) {
+    if (isApiUnavailable(error)) {
+      ElMessage.warning('短信验证码服务待服务端开通')
+    } else {
+      ElMessage.warning('验证码发送失败，请稍后重试')
+    }
+  } finally {
+    corrPhoneSending.value = false
   }
-  if (idForm.reason.trim().length < 5) return ElMessage.warning('请填写更正原因（至少 5 个字）')
+}
+
+async function submitIdCorrection() {
+  const reason = idForm.reason.trim()
+  if (reason.length < 5) return ElMessage.warning('请填写更正原因（至少 5 个字）')
+
+  const payload: CorrectionApplyPayload = { field: idForm.field, reason }
+
+  if (idForm.field === 'ID_NUMBER') {
+    const newIdNumber = idForm.newIdNumber.trim().toUpperCase()
+    if (!isValidIdCard(newIdNumber)) return ElMessage.warning('请填写正确的 18 位身份证号')
+    if (person.value?.birthDate && !isBirthDateMatchIdCard(person.value.birthDate, newIdNumber)) {
+      return ElMessage.warning('新身份证号生日与档案出生日期不一致，请先更正出生日期或核对号码')
+    }
+    payload.newIdNumber = newIdNumber
+  } else if (idForm.field === 'REAL_NAME') {
+    const newName = idForm.newName.trim()
+    if (newName.length < 2) return ElMessage.warning('请填写正确的姓名')
+    payload.newName = newName
+  } else if (idForm.field === 'EDUCATION') {
+    payload.education = idForm.education.trim()
+  } else if (idForm.field === 'PHONE') {
+    const phone = idForm.phone.trim()
+    if (!/^1[3-9]\d{9}$/.test(phone)) return ElMessage.warning('请填写正确的 11 位手机号')
+    if (!/^\d{4,8}$/.test(idForm.phoneCode.trim())) return ElMessage.warning('请填写收到的短信验证码')
+    payload.phone = phone
+    payload.phoneCode = idForm.phoneCode.trim()
+  }
+
   idSaving.value = true
   try {
-    await correctionApi.apply({
-      field: 'ID_NUMBER',
-      newIdNumber,
-      reason: idForm.reason.trim(),
-    })
+    await correctionApi.apply(payload)
     ElMessage.success('更正申请已提交，待审核通过后生效')
     idVisible.value = false
     await loadCorrections()
   } catch (error) {
     if (isApiUnavailable(error, [404, 405])) {
       correctionUnavailable.value = true
-      ElMessage.warning('证件更正申请待服务端开通')
+      ElMessage.warning('信息更正申请待服务端开通')
     }
   } finally {
     idSaving.value = false
@@ -813,26 +887,29 @@ onMounted(() => {
         <div class="page-card side-card">
           <div class="side-card__head">
             <el-icon class="side-card__icon" :size="19"><EditPen /></el-icon>
-            <h3>证件更正</h3>
+            <h3>信息更正</h3>
           </div>
           <p class="side-card__text">
-            身份证号涉及报名资格与身份核验，本人不能直接修改；提交更正申请并附证明，审核通过后生效。
+            姓名、学历、手机号、身份证号等档案字段涉及报名资格与通知联系，本人不能直接修改；提交更正申请，审核通过后生效。
           </p>
           <el-button
             style="width: 100%; margin-top: 14px"
             :disabled="!canEdit || correctionUnavailable"
             @click="openIdCorrection"
           >
-            申请更正身份证号
+            申请更正信息
           </el-button>
           <div v-if="myCorrections.length" v-loading="correctionLoading" class="transfer-list">
             <div v-for="item in myCorrections" :key="item.id" class="transfer-item">
               <div class="transfer-item__head">
-                <strong>{{ item.newValueMasked || '新身份证号' }}</strong>
+                <strong>{{ correctionFieldLabel(item.field) }}</strong>
                 <el-tag :type="correctionTagType(item.status)" size="small" effect="plain">
                   {{ CORRECTION_STATUS_LABELS[item.status] }}
                 </el-tag>
               </div>
+              <small>
+                {{ item.oldValue || '未登记' }} → {{ item.newValueMasked || '待审核' }}
+              </small>
               <small>{{ (item.createdAt || '').slice(0, 10) }} · {{ item.reason }}</small>
               <small v-if="item.reviewRemark" class="transfer-item__remark">
                 审核意见：{{ item.reviewRemark }}
@@ -976,21 +1053,65 @@ onMounted(() => {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="idVisible" title="申请更正身份证号" width="520px">
+    <el-dialog v-model="idVisible" title="申请更正个人信息" width="520px">
       <el-alert
         type="warning"
         :closable="false"
         show-icon
         title="审核通过后生效"
-        description="身份证号与报名资格、年龄组核验绑定，不能直接修改。请在「证明材料」上传证件照片或更正证明，提交后由审核端确认。"
+        description="姓名、学历、手机号、身份证号等档案字段涉及报名资格与通知联系，不能直接修改。提交后由审核端确认，通过后档案将重新进入待审核。"
       />
       <el-form label-position="top" style="margin-top: 16px">
-        <el-form-item label="当前身份证号">
-          <div class="readonly-field">{{ person?.maskedIdNumber || '未登记' }}</div>
+        <el-form-item label="更正字段" required>
+          <el-select v-model="idForm.field" style="width: 100%" @change="onCorrFieldChange">
+            <el-option v-for="item in CORRECTION_FIELD_OPTIONS" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
         </el-form-item>
-        <el-form-item label="新身份证号" required>
-          <el-input v-model="idForm.newIdNumber" maxlength="18" placeholder="请输入正确的 18 位身份证号" />
-        </el-form-item>
+
+        <template v-if="idForm.field === 'ID_NUMBER'">
+          <el-form-item label="当前身份证号">
+            <div class="readonly-field">{{ person?.maskedIdNumber || '未登记' }}</div>
+          </el-form-item>
+          <el-form-item label="新身份证号" required>
+            <el-input v-model="idForm.newIdNumber" maxlength="18" placeholder="请输入正确的 18 位身份证号" />
+          </el-form-item>
+        </template>
+
+        <template v-else-if="idForm.field === 'REAL_NAME'">
+          <el-form-item label="当前姓名">
+            <div class="readonly-field">{{ person?.realName || '未登记' }}</div>
+          </el-form-item>
+          <el-form-item label="新姓名" required>
+            <el-input v-model="idForm.newName" maxlength="20" placeholder="请输入证件上的真实姓名" />
+          </el-form-item>
+        </template>
+
+        <template v-else-if="idForm.field === 'EDUCATION'">
+          <el-form-item label="当前学历">
+            <div class="readonly-field">{{ person?.education || '未填写' }}</div>
+          </el-form-item>
+          <el-form-item label="新学历">
+            <el-input v-model="idForm.education" maxlength="100" placeholder="留空表示清空当前学历" />
+          </el-form-item>
+        </template>
+
+        <template v-else-if="idForm.field === 'PHONE'">
+          <el-form-item label="当前手机号">
+            <div class="readonly-field">{{ person?.maskedPhone || '未登记' }}</div>
+          </el-form-item>
+          <el-form-item label="新手机号" required>
+            <el-input v-model="idForm.phone" maxlength="11" placeholder="请输入 11 位手机号" />
+          </el-form-item>
+          <el-form-item label="短信验证码" required>
+            <div class="code-row">
+              <el-input v-model="idForm.phoneCode" maxlength="8" placeholder="请输入验证码" />
+              <el-button :loading="corrPhoneSending" @click="sendCorrPhoneCode">
+                {{ corrCodeSent ? '重新发送' : '发送验证码' }}
+              </el-button>
+            </div>
+          </el-form-item>
+        </template>
+
         <el-form-item label="更正原因" required>
           <el-input
             v-model="idForm.reason"
@@ -998,7 +1119,7 @@ onMounted(() => {
             :rows="3"
             maxlength="200"
             show-word-limit
-            placeholder="说明更正原因，如登记错误、证件变更等"
+            placeholder="说明更正原因，如登记错误、证件变更、联系方式变更等"
           />
         </el-form-item>
       </el-form>

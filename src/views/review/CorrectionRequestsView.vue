@@ -3,7 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Stamp } from '@element-plus/icons-vue'
 import { correctionApi } from '../../api'
-import type { CorrectionRequest, CorrectionStatus } from '../../api/types'
+import type { CorrectionField, CorrectionRequest, CorrectionStatus } from '../../api/types'
 import { httpStatusOf } from '../../utils/httpError'
 import PageHeader from '../../components/common/PageHeader.vue'
 
@@ -17,6 +17,17 @@ const STATUS_LABELS: Record<CorrectionStatus, string> = {
   PENDING: '待审核',
   APPROVED: '已通过',
   REJECTED: '已驳回',
+}
+
+const FIELD_LABELS: Record<CorrectionField, string> = {
+  ID_NUMBER: '身份证号',
+  REAL_NAME: '姓名',
+  EDUCATION: '学历',
+  PHONE: '手机号',
+}
+
+function fieldLabel(field: CorrectionField) {
+  return FIELD_LABELS[field] || field
 }
 
 function statusTagType(status: CorrectionStatus) {
@@ -60,7 +71,7 @@ function search() {
 async function approve(row: CorrectionRequest) {
   try {
     await ElMessageBox.confirm(
-      `确认通过「${row.personName || '该人员'}」的身份证号更正？通过后新证件号将回写档案，档案会重新进入审核。`,
+      `确认通过「${row.personName || '该人员'}」的${fieldLabel(row.field)}更正？通过后新值将回写档案，档案会重新进入审核。`,
       '通过更正申请',
       { type: 'warning', confirmButtonText: '通过', cancelButtonText: '取消' },
     )
@@ -83,7 +94,7 @@ async function reject(row: CorrectionRequest) {
   let remark = ''
   try {
     const { value } = await ElMessageBox.prompt(
-      `请填写驳回「${row.personName || '该人员'}」证件更正申请的意见。`,
+      `请填写驳回「${row.personName || '该人员'}」${fieldLabel(row.field)}更正申请的意见。`,
       '驳回更正申请',
       {
         inputType: 'textarea',
@@ -114,8 +125,8 @@ onMounted(load)
 <template>
   <div class="page">
     <PageHeader
-      title="证件更正审核"
-      description="身份证号等证件字段由本人发起更正申请，审核端核对号码、出生日期与证明材料后生效；通过后档案回写新号码并重新审核。"
+      title="信息更正审核"
+      description="姓名、学历、手机号、身份证号等字段由本人发起更正申请，审核端核对档案信息与证明材料后生效；通过后回写新值并重新进入审核。"
     >
       <template #actions>
         <el-button :icon="Refresh" @click="load">刷新</el-button>
@@ -127,7 +138,7 @@ onMounted(load)
       type="info"
       :closable="false"
       show-icon
-      title="证件更正审核功能待服务端开通"
+      title="信息更正审核功能待服务端开通"
       description="后端提供更正申请审核接口后，待办会自动出现在这里。"
     />
 
@@ -154,10 +165,14 @@ onMounted(load)
           <template #default="{ row }">{{ row.personName || '—' }}</template>
         </el-table-column>
         <el-table-column label="更正字段" width="120">
-          <template #default="{ row }">{{ row.field === 'ID_NUMBER' ? '身份证号' : row.field }}</template>
+          <template #default="{ row }">{{ fieldLabel(row.field) }}</template>
         </el-table-column>
-        <el-table-column label="新号码（脱敏）" min-width="160">
-          <template #default="{ row }">{{ row.newValueMasked || '—' }}</template>
+        <el-table-column label="更正内容（脱敏）" min-width="200">
+          <template #default="{ row }">
+            <span>{{ row.oldValue || '未登记' }}</span>
+            <span class="muted"> → </span>
+            <span>{{ row.newValueMasked || '待审核' }}</span>
+          </template>
         </el-table-column>
         <el-table-column label="申请原因" min-width="220" show-overflow-tooltip>
           <template #default="{ row }">{{ row.reason }}</template>

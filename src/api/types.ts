@@ -195,14 +195,18 @@ export interface TransferRequest {
 /** 档案更正申请状态：本人提交 → 审核通过/驳回。 */
 export type CorrectionStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
 
-/** 证件类字段本人不能直接改，走「申请更正 + 审核生效」。 */
+export type CorrectionField = 'ID_NUMBER' | 'REAL_NAME' | 'EDUCATION' | 'PHONE'
+
+/** 档案更正申请：姓名、学历、手机号、身份证号等字段本人不能直接改，走申请 + 审核生效。 */
 export interface CorrectionRequest {
   id: string
   personId: string
   personName?: string
-  /** 更正字段：当前仅支持身份证号。 */
-  field: 'ID_NUMBER'
-  /** 新证件号脱敏展示，未审核通过前不回显完整号码。 */
+  /** 更正字段：身份证号 / 姓名 / 学历 / 手机号。 */
+  field: CorrectionField
+  /** 更正前的值（证件号、手机号为掩码）。 */
+  oldValue?: string | null
+  /** 新值脱敏展示；姓名、学历为明文，未审核通过前不回显完整证件号/手机号。 */
   newValueMasked?: string
   reason: string
   status: CorrectionStatus
@@ -210,6 +214,16 @@ export interface CorrectionRequest {
   createdAt?: string
   reviewedAt?: string
   version: number
+}
+
+export interface CorrectionApplyPayload {
+  field: CorrectionField
+  newIdNumber?: string
+  newName?: string
+  education?: string
+  phone?: string
+  phoneCode?: string
+  reason: string
 }
 
 export interface PersonChangeEntry {

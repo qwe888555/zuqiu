@@ -4,6 +4,7 @@ import type {
   Account,
   AuditLog,
   Content,
+  CorrectionApplyPayload,
   CorrectionRequest,
   CurrentUser,
   DictItem,
@@ -347,7 +348,7 @@ export const transferApi = {
  * 接口待后端上线，页面 404 时只提示、不报错。
  */
 export const correctionApi = {
-  apply: (data: { field: 'ID_NUMBER'; newIdNumber: string; reason: string }) =>
+  apply: (data: CorrectionApplyPayload) =>
     http.post<CorrectionRequest>('/people/correction-requests', data),
   list: (params: Query, options?: RequestOptions) =>
     http.get<PageResult<CorrectionRequest>>('/people/correction-requests', params, options),
