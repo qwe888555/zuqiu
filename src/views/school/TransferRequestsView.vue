@@ -25,6 +25,11 @@ const STATUS_LABELS: Record<TransferRequest['status'], string> = {
   CANCELED: '已撤回',
 }
 
+const TYPE_LABELS: Record<NonNullable<TransferRequest['requestType']>, string> = {
+  TRANSFER_IN: '转入 / 调动',
+  TRANSFER_OUT: '离校待接收',
+}
+
 function statusTagType(status: TransferRequest['status']) {
   if (status === 'APPROVED') return 'success'
   if (status === 'REJECTED') return 'danger'
@@ -39,6 +44,14 @@ function statusLabel(status: TransferRequest['status']) {
 
 function kindText(kinds?: string[]) {
   return (kinds || []).map((kind) => PERSON_KIND_LABELS[kind] || kind).join(' / ')
+}
+
+function typeText(row: TransferRequest) {
+  return row.requestType ? TYPE_LABELS[row.requestType] : TYPE_LABELS.TRANSFER_IN
+}
+
+function materialText(row: TransferRequest) {
+  return row.materialHint || kindText(row.personKinds) || '证明材料'
 }
 
 async function load() {
@@ -73,21 +86,26 @@ function search() {
   void load()
 }
 
-/** 确认转入：服务端会迁移档案归属、账号归属、退出原球队并让档案重新审核。 */
+/** 确认转入/离校：服务端会迁移档案归属、账号归属、退出原球队并让档案重新审核。 */
 async function approve(row: TransferRequest) {
+  const isOut = row.requestType === 'TRANSFER_OUT'
+  const actionText = isOut ? '确认离校' : '确认接收'
+  const confirmText = isOut
+    ? `确认「${row.personName || '该教练员'}」离校待接收？确认后档案归属置空、账号保留但不再挂组织与球队，现役球队任职关系退出。`
+    : `确认接收「${row.personName || '该学生'}」迁入本校？确认后人员档案与登录账号一并迁入，原球队关系退出，档案重新审核。`
   try {
-    await ElMessageBox.confirm(
-      `确认接收「${row.personName || '该学生'}」迁入本校？确认后人员档案与登录账号一并迁入，原球队关系退出，档案重新进入审核。`,
-      '确认转入',
-      { type: 'warning', confirmButtonText: '确认转入', cancelButtonText: '取消' },
-    )
+    await ElMessageBox.confirm(confirmText, actionText, {
+      type: 'warning',
+      confirmButtonText: actionText,
+      cancelButtonText: '取消',
+    })
   } catch {
     return
   }
   actingId.value = row.id
   try {
     await transferApi.approve(row.id, {})
-    ElMessage.success('已确认转入，档案已迁移并重新审核')
+    ElMessage.success(isOut ? '已确认离校，档案进入待接收状态' : '已确认转入，档案已迁移并重新审核')
     await load()
   } catch {
     // 拦截器提示
@@ -177,11 +195,17 @@ onMounted(load)
             <small v-if="row.maskedIdNumber" class="muted">{{ row.maskedIdNumber }}</small>
           </template>
         </el-table-column>
+        <el-table-column label="类型" width="110">
+          <template #default="{ row }">{{ typeText(row) }}</template>
+        </el-table-column>
         <el-table-column label="原学校" min-width="150">
           <template #default="{ row }">{{ row.fromSchoolName || '—' }}</template>
         </el-table-column>
         <el-table-column label="目标学校" min-width="150">
-          <template #default="{ row }">{{ row.toSchoolName || '本校' }}</template>
+          <template #default="{ row }">{{ row.toSchoolName || (row.requestType === 'TRANSFER_OUT' ? '待接收' : '本校') }}</template>
+        </el-table-column>
+        <el-table-column label="核对材料" min-width="130">
+          <template #default="{ row }">{{ materialText(row) }}</template>
         </el-table-column>
         <el-table-column label="转学 / 升学 / 调动原因" min-width="220" show-overflow-tooltip>
           <template #default="{ row }">{{ row.reason }}</template>
@@ -205,7 +229,7 @@ onMounted(load)
                 :loading="actingId === row.id"
                 @click="approve(row)"
               >
-                确认转入
+                {{ row.requestType === 'TRANSFER_OUT' ? '确认离校' : '确认转入' }}
               </el-button>
               <el-button type="danger" link :loading="actingId === row.id" @click="reject(row)">
                 驳回

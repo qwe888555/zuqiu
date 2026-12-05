@@ -166,6 +166,9 @@ export interface School {
 /** 转学/升学申请状态：待目标学校确认 → 通过/驳回，本人可撤回。 */
 export type TransferStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELED'
 
+/** TRANSFER_IN 转入/调动；TRANSFER_OUT 离校待接收。 */
+export type TransferRequestType = 'TRANSFER_IN' | 'TRANSFER_OUT'
+
 /** 跨校迁移人员档案与账号的申请（同校升学不建申请，走「关联已有账号」）。 */
 export interface TransferRequest {
   id: string
@@ -173,14 +176,17 @@ export interface TransferRequest {
   personName?: string
   /** 人员身份：运动员/教练员，用于转入申请列表区分。 */
   personKinds?: string[]
+  requestType?: TransferRequestType
   maskedIdNumber?: string
   fromSchoolOrgId?: string
   fromSchoolName?: string
-  toSchoolOrgId: string
+  toSchoolOrgId?: string
   toSchoolName?: string
   reason: string
   status: TransferStatus
   reviewRemark?: string
+  /** 按身份提示需核对的材料：学籍/录取、教练证书/聘用证明。 */
+  materialHint?: string
   createdAt?: string
   reviewedAt?: string
   version: number

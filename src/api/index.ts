@@ -55,6 +55,7 @@ import type {
   TeamCoach,
   TeamMember,
   TransferRequest,
+  TransferRequestType,
 } from './types'
 import type { StandingRow } from '../utils/statsAggregation'
 
@@ -321,8 +322,11 @@ export const personApi = {
  * 迁移人员档案归属、账号归属并退出原球队。接口待后端上线。
  */
 export const transferApi = {
-  apply: (data: { targetSchoolOrgId: string; reason: string }) =>
-    http.post<TransferRequest>('/people/transfer-requests', data),
+  apply: (data: {
+    requestType: TransferRequestType
+    targetSchoolOrgId?: string
+    reason: string
+  }) => http.post<TransferRequest>('/people/transfer-requests', data),
   /** scope=mine 本人申请；scope=incoming 目标学校待确认（管理员按数据范围）。 */
   list: (params: Query, options?: RequestOptions) =>
     http.get<PageResult<TransferRequest>>('/people/transfer-requests', params, options),

@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, type UploadRequestOptions } from 'element-plus'
 import { Camera, Collection, EditPen, Lock, OfficeBuilding, Refresh } from '@element-plus/icons-vue'
 import { correctionApi, fileApi, meApi, schoolApi, transferApi } from '../../api'
-import type { CorrectionRequest, CorrectionStatus, Person, TransferRequest } from '../../api/types'
+import type { CorrectionRequest, CorrectionStatus, Person, TransferRequest, TransferRequestType } from '../../api/types'
 import { COACH_CATEGORY_LABELS, educationLabel, educationOptionsFor } from '../../config/labels'
 import { isBirthDateMatchIdCard, isValidIdCard } from '../../utils/idCard'
 import { useAuthStore } from '../../stores/auth'
@@ -169,21 +169,35 @@ const targetSchools = ref<Array<{ value: string; label: string }>>([])
 const myTransfers = ref<TransferRequest[]>([])
 /** 404 表示转校接口尚未上线，页面只提示、不报错。 */
 const transferUnavailable = ref(false)
-const transferForm = reactive({ targetSchoolOrgId: '', reason: '' })
+const transferForm = reactive<{
+  requestType: TransferRequestType
+  targetSchoolOrgId: string
+  reason: string
+}>({ requestType: 'TRANSFER_IN', targetSchoolOrgId: '', reason: '' })
 const pendingTransfer = computed(() => myTransfers.value.find((item) => item.status === 'PENDING'))
 /** 教练员同样会调动学校：文案按人员身份切换，避免给教练显示「升学」字样。 */
 const isCoachPerson = computed(() => (person.value?.kinds || []).includes('COACH'))
-const transferTitle = computed(() => (isCoachPerson.value ? '调动 / 变更学校' : '转学 / 升学'))
-const transferDesc = computed(() =>
-  isCoachPerson.value
-    ? '跨校调动时由本人发起申请；目标学校确认后，人员档案、证明材料与登录账号一并迁入新学校，原学校球队任职关系退出，档案重新审核。'
-    : '小学毕业升入初中、跨校转学时由本人发起申请；目标学校确认后，人员档案、证明材料与登录账号一并迁入新学校，原球队关系退出，档案重新审核。',
+const isOutTransfer = computed(() => transferForm.requestType === 'TRANSFER_OUT')
+const targetSchoolRequired = computed(() => transferForm.requestType === 'TRANSFER_IN')
+const transferMaterialHint = computed(() =>
+  isCoachPerson.value ? '教练证书 / 聘用证明' : '学籍 / 录取通知',
 )
+const transferTitle = computed(() =>
+  isOutTransfer.value ? '离校待接收' : isCoachPerson.value ? '调动 / 变更学校' : '转学 / 升学',
+)
+const transferDesc = computed(() => {
+  if (isOutTransfer.value) {
+    return '暂未确定新学校时可申请离校待接收；原学校确认后，档案归属置空、账号保留但不再挂组织与球队，后续确定新学校后再由新学校接收。'
+  }
+  return isCoachPerson.value
+    ? '跨校调动时由本人发起申请；目标学校确认后，人员档案、证明材料与登录账号一并迁入新学校，原学校球队任职关系退出，档案重新审核。'
+    : '小学毕业升入初中、跨校转学时由本人发起申请；目标学校确认后，人员档案、证明材料与登录账号一并迁入新学校，原球队关系退出，档案重新审核。'
+})
 const transferActionLabel = computed(() =>
-  isCoachPerson.value ? '申请变更学校' : '申请转学 / 升学',
+  isOutTransfer.value ? '申请离校待接收' : isCoachPerson.value ? '申请变更学校' : '申请转学 / 升学',
 )
 const transferReasonLabel = computed(() =>
-  isCoachPerson.value ? '调动原因' : '转学 / 升学原因',
+  isOutTransfer.value ? '离校原因' : isCoachPerson.value ? '调动原因' : '转学 / 升学原因',
 )
 const transferReasonPlaceholder = computed(() =>
   isCoachPerson.value
@@ -238,23 +252,28 @@ async function openTransfer() {
   if (pendingTransfer.value) {
     return ElMessage.warning('已有待确认的变更申请，请等待目标学校处理或先撤回')
   }
-  Object.assign(transferForm, { targetSchoolOrgId: '', reason: '' })
+  Object.assign(transferForm, { requestType: 'TRANSFER_IN', targetSchoolOrgId: '', reason: '' })
   transferVisible.value = true
   await loadTargetSchools()
 }
 
 async function submitTransfer() {
-  if (!transferForm.targetSchoolOrgId) return ElMessage.warning('请选择目标学校')
+  if (targetSchoolRequired.value && !transferForm.targetSchoolOrgId) {
+    return ElMessage.warning('请选择目标学校')
+  }
   if (transferForm.reason.trim().length < 5) {
-    return ElMessage.warning('请填写转学/升学原因（至少 5 个字）')
+    return ElMessage.warning('请填写申请原因（至少 5 个字）')
   }
   transferSaving.value = true
   try {
     await transferApi.apply({
-      targetSchoolOrgId: transferForm.targetSchoolOrgId,
+      requestType: transferForm.requestType,
+      targetSchoolOrgId: transferForm.targetSchoolOrgId || undefined,
       reason: transferForm.reason.trim(),
     })
-    ElMessage.success('转学申请已提交，等待目标学校确认')
+    ElMessage.success(
+      isOutTransfer.value ? '离校申请已提交，等待原学校确认' : '转学申请已提交，等待目标学校确认',
+    )
     transferVisible.value = false
     await loadMyTransfers()
   } catch (error) {
@@ -796,14 +815,20 @@ onMounted(() => {
         type="info"
         :closable="false"
         show-icon
-        title="跨校迁移：档案与账号一起迁"
-        description="提交后需目标学校确认。确认后人员档案、证明材料与登录账号迁入新学校，原球队关系退出，档案重新审核。"
+        title="跨校变更：档案与账号一并处理"
+        :description="transferDesc"
       />
       <el-form label-position="top" style="margin-top: 16px">
         <el-form-item label="当前学校">
           <div class="readonly-field">{{ person?.schoolName || '未登记' }}</div>
         </el-form-item>
-        <el-form-item label="目标学校" required>
+        <el-form-item v-if="isCoachPerson" label="申请类型" required>
+          <el-radio-group v-model="transferForm.requestType">
+            <el-radio value="TRANSFER_IN">转入 / 跨校调动</el-radio>
+            <el-radio value="TRANSFER_OUT">离校待接收</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="targetSchoolRequired" label="目标学校" required>
           <el-select
             v-model="transferForm.targetSchoolOrgId"
             filterable
@@ -837,14 +862,14 @@ onMounted(() => {
         :closable="false"
         show-icon
         title="证明文件"
-        description="如需要，请先在「证明材料」上传学籍/录取通知或教练员聘用证明，便于目标学校核实。"
+        :description="`如需要，请先在「证明材料」上传${transferMaterialHint}，便于学校核实。`"
       />
       <template #footer>
         <el-button @click="transferVisible = false">取消</el-button>
         <el-button
           type="primary"
           :loading="transferSaving"
-          :disabled="!targetSchools.length"
+          :disabled="targetSchoolRequired && !targetSchools.length"
           @click="submitTransfer"
         >
           提交申请
